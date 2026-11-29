@@ -127,6 +127,41 @@ struct MailKeysTests {
         #expect(!passed)
     }
 
+    /// A key passed because an OpenShelf window has the keyboard is logged with that
+    /// window, never the key; again only after a minute or for another reason.
+    @MainActor @Test func silentPassesAreLoggedWithTheirReason() {
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: 38, keyDown: true)!
+        var j: [UniChar] = Array("j".utf16)
+        event.keyboardSetUnicodeString(stringLength: 1, unicodeString: &j)
+        let tap = MailKeyTap()
+        var lines: [String] = []
+        tap.note = { lines.append($0) }
+        let first = tap.takes(type: .keyDown, event: event, ownPanelHasKeyboard: true, ownPanelName: { "SnoozePanel" }, focusAllows: { _, _ in true })
+        let second = tap.takes(type: .keyDown, event: event, ownPanelHasKeyboard: true, ownPanelName: { "SnoozePanel" }, focusAllows: { _, _ in true })
+        #expect(!first && !second)
+        #expect(lines == ["key passed: an OpenShelf window has the keyboard (SnoozePanel)"])
+        #expect(!lines[0].contains("j"))
+        let start = Date()
+        tap.passed("Mail's focus didn't answer within 0.1 s", now: start)
+        tap.passed("Mail's focus didn't answer within 0.1 s", now: start.addingTimeInterval(59))
+        tap.passed("Mail's focus didn't answer within 0.1 s", now: start.addingTimeInterval(61))
+        #expect(lines.count == 3)
+        #expect(lines.last == "key passed: Mail's focus didn't answer within 0.1 s")
+    }
+
+    /// macOS turning the tap off is logged, with whether it came back on (no tap here).
+    @MainActor @Test func tapTurnedOffByMacOSIsLogged() {
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: 38, keyDown: true)!
+        let tap = MailKeyTap()
+        var lines: [String] = []
+        tap.note = { lines.append($0) }
+        let slow = tap.takes(type: .tapDisabledByTimeout, event: event, ownPanelHasKeyboard: false, focusAllows: { _, _ in true })
+        let input = tap.takes(type: .tapDisabledByUserInput, event: event, ownPanelHasKeyboard: false, focusAllows: { _, _ in true })
+        #expect(!slow && !input)
+        #expect(lines == ["tap turned off by macOS (too slow); back on: false",
+                          "tap turned off by macOS (user input); back on: false"])
+    }
+
     /// ⌃N and ⌃P are j and k, checked as plain keys by the same focus rule; ⌃ with anything
     /// else, or other ⌃ keys, are not; ⌃N after g is j, not g j. focusAllows answers no here,
     /// so nothing reaches Mail.

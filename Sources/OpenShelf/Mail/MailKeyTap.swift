@@ -18,6 +18,10 @@ final class MailKeyTap {
     /// Double-clicks while Mail is in front, so a message window opened from the list is
     /// bound like one opened with `o`. A global mouse monitor needs no extra permission.
     private var clickMonitor: Any?
+    /// Where the tap says why keys stopped reaching it or passed without a word: keys.log,
+    /// replaced in tests. Never a key typed, only the reason.
+    var note: @MainActor (String) -> Void = { KeysLog.note($0) }
+    private var lastPass: (reason: String, at: Date)?
 
     var isInstalled: Bool { tap != nil }
 
@@ -37,6 +41,7 @@ final class MailKeyTap {
             let takes = MainActor.assumeIsolated { MailKeyTap.shared.takes(type: type, event: event) }
             return takes ? nil : Unmanaged.passUnretained(event)
         }, userInfo: nil) else {
+            note("tap not created: macOS refused it (Accessibility)")
             ToastController.shared.show(Toast(systemImage: "keyboard", title: "Mail keys are off", subtitle: "macOS didn't allow the key tap (Accessibility)"), for: .seconds(4))
             return
         }
@@ -49,9 +54,11 @@ final class MailKeyTap {
         source = CFMachPortCreateRunLoopSource(nil, port, 0)
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: port, enable: true)
+        note("tap on: Mail in front")
     }
 
     func remove() {
+        if tap != nil { note("tap off: Mail not in front") }
         pending = nil
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
         clickMonitor = nil
@@ -65,11 +72,14 @@ final class MailKeyTap {
     /// Whether the tap takes this key from Mail. False (the key goes to Mail) whenever in doubt.
     /// `ownPanelHasKeyboard` and `focusAllows` are parameters for tests.
     func takes(type: CGEventType, event: CGEvent, ownPanelHasKeyboard: Bool = NSApp.keyWindow != nil,
+               ownPanelName: @MainActor () -> String = MailKeyTap.keyWindowName,
                focusAllows: @MainActor (CGEvent, MailKeys.Outcome) -> Bool = MailKeyTap.focusAllows,
                escapePlanner: @MainActor (CGEvent) -> MailKeys.EscapePlan = MailKeyTap.escapePlan) -> Bool {
         // macOS turns a slow tap off; it is turned back on, and the key passes.
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            let why = type == .tapDisabledByTimeout ? "too slow" : "user input"
+            note("tap turned off by macOS (\(why)); back on: \(tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false)")
             return false
         }
         guard type == .keyDown, var key = Self.character(of: event) else { return false }
@@ -90,7 +100,10 @@ final class MailKeyTap {
         }
         // One of OpenShelf's own panels (the snooze prompt, the folder picker) has the
         // keyboard over Mail: every key is typed there.
-        if ownPanelHasKeyboard, !MailKeyHelp.shared.isOpen { return false }
+        if ownPanelHasKeyboard, !MailKeyHelp.shared.isOpen {
+            passed("an OpenShelf window has the keyboard (\(ownPanelName()))")
+            return false
+        }
         if MailKeyHelp.shared.isOpen {
             MailKeyHelp.shared.close()
             return true
@@ -125,6 +138,20 @@ final class MailKeyTap {
             DispatchQueue.main.async { MainActor.assumeIsolated { MailKeyActions.perform(action) } }
             return true
         }
+    }
+
+    /// A key passed to Mail for `reason`, logged once a minute while the reason stays the
+    /// same: no key name, since what passes here may be typing.
+    func passed(_ reason: String, now: Date = .now) {
+        if let lastPass, lastPass.reason == reason, now.timeIntervalSince(lastPass.at) < 60 { return }
+        lastPass = (reason, now)
+        note("key passed: \(reason)")
+    }
+
+    /// The window of OpenShelf's that has the keyboard, as the log names it.
+    static func keyWindowName() -> String {
+        guard let window = NSApp?.keyWindow else { return "none" }
+        return "\(type(of: window))\(window.isVisible ? "" : ", not visible")"
     }
 
     private static func character(of event: CGEvent) -> Character? {
@@ -170,10 +197,16 @@ final class MailKeyTap {
         var modifiers: MailKeys.Modifiers = []
         if flags.contains(.maskShift) { modifiers.insert(.shift) }
         if !flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskSecondaryFn]).isEmpty { modifiers.insert(.other) }
-        guard let mail = MailMenu.running else { return false }
+        guard let mail = MailMenu.running else {
+            MailKeyTap.shared.passed("Mail isn't running")
+            return false
+        }
         let app = AXUIElementCreateApplication(mail.processIdentifier)
         AXUIElementSetMessagingTimeout(app, 0.1)
-        guard let focused = AXMenuNode.element(app, kAXFocusedUIElementAttribute) else { return false }
+        guard let focused = AXMenuNode.element(app, kAXFocusedUIElementAttribute) else {
+            MailKeyTap.shared.passed("Mail's focus didn't answer within 0.1 s")
+            return false
+        }
         var editable: CFTypeRef?
         AXUIElementCopyAttributeValue(focused, "AXEditable" as CFString, &editable)
         let role = AXMenuNode.string(focused, kAXRoleAttribute)
