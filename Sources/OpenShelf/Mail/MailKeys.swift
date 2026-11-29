@@ -154,35 +154,47 @@ enum MailKeys {
     /// should work as well for an open message"): only the keys that act on one message.
     static func mayTake(focusedRole: String?, isEditable: Bool, sendEnabled: Bool, modifiers: Modifiers, mailHasFocus: Bool = true,
                         inMessageViewer: Bool = false, inMessageWindow: Bool = false, action: Action? = nil, gPrefix: Bool = false) -> Bool {
+        refusal(focusedRole: focusedRole, isEditable: isEditable, sendEnabled: sendEnabled, modifiers: modifiers, mailHasFocus: mailHasFocus,
+                inMessageViewer: inMessageViewer, inMessageWindow: inMessageWindow, action: action, gPrefix: gPrefix) == nil
+    }
+
+    /// Why `mayTake` says no: the first condition that fails, for keys.log (2026-11-29: keys
+    /// in the list passed with no line saying why), or nil when the key is taken.
+    static func refusal(focusedRole: String?, isEditable: Bool, sendEnabled: Bool, modifiers: Modifiers, mailHasFocus: Bool = true,
+                        inMessageViewer: Bool = false, inMessageWindow: Bool = false, action: Action? = nil, gPrefix: Bool = false) -> String? {
         // A panel over Mail (Spotlight, Alfred) has the keys: never take them.
-        guard mailHasFocus else { return false }
-        guard modifiers.isEmpty || modifiers == .shift else { return false }
-        guard !sendEnabled, !isEditable, let role = focusedRole else { return false }
+        guard mailHasFocus else { return "Mail doesn't have the keyboard" }
+        guard modifiers.isEmpty || modifiers == .shift else { return "a modifier is held" }
+        guard !sendEnabled else { return "Send is on" }
+        guard !isEditable else { return "focus is editable" }
+        guard let role = focusedRole else { return "focus has no role" }
         if inMessageWindow {
-            guard !textRoles.contains(role), let action else { return false }
-            return actsOnOneMessage(action)
+            guard !textRoles.contains(role) else { return "focus is a text field" }
+            guard let action else { return "no action yet in a message window" }
+            return actsOnOneMessage(action) ? nil : "not a key for one message"
         }
         // The list or a message body: only inside Mail's main viewer. A message being written
         // is a web area too, and its Send stays off until To has an address, so Send alone
         // took typing in a new message's body (David, 2026-11-26: "when i am in the text field
         // of a mail message openshelf hotcut keys are trying to do stuff"). Any other window
         // (a message being written, however it was opened) or one that can't be read: Mail's.
-        if listRoles.contains(role) || role == "AXWebArea" { return inMessageViewer }
-        guard inMessageViewer, !textRoles.contains(role) else { return false }
+        if listRoles.contains(role) || role == "AXWebArea" { return inMessageViewer ? nil : "focus not in the main viewer" }
+        guard inMessageViewer else { return "focus not in the main viewer" }
+        guard !textRoles.contains(role) else { return "focus is a text field" }
         // g and its second key work anywhere in the viewer: after a g key through the
         // sidebar focus sits on the window, and g passed to Mail, whose type-select then
         // took the T of g T (keys.log 2026-11-21 01:27:57, David: "g T sometimes just goes
         // down the list of messages").
-        if gPrefix { return true }
-        guard let action else { return false }
+        if gPrefix { return nil }
+        guard let action else { return "a prefix outside the list" }
         switch action {
-        case .favorite, .firstMessage, .lastMessage: return true
+        case .favorite, .firstMessage, .lastMessage: return nil
         default: break
         }
         // j/k from a message of a conversation in the reading pane move the viewer's list
         // (David, 2026-11-20: "j / k and Ctrl n / Ctrl p should work to move down and up for
         // messages when a conversation's message is selected").
-        return actsOnOneMessage(action) || action == .nextMessage || action == .previousMessage
+        return actsOnOneMessage(action) || action == .nextMessage || action == .previousMessage ? nil : "not a key for one message"
     }
 
     /// Whether Mail's Send counts as on: its own state; missing (no message being written)

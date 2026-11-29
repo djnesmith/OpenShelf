@@ -22,6 +22,8 @@ final class MailKeyTap {
     /// replaced in tests. Never a key typed, only the reason.
     var note: @MainActor (String) -> Void = { KeysLog.note($0) }
     private var lastPass: (reason: String, at: Date)?
+    /// Whether a key has reached the tap since it was turned on: one line proves it is alive.
+    var sawKeySinceTapOn = false
 
     var isInstalled: Bool { tap != nil }
 
@@ -46,6 +48,7 @@ final class MailKeyTap {
             return
         }
         tap = port
+        sawKeySinceTapOn = false
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { event in
             guard event.clickCount == 2 else { return }
             let point = NSEvent.mouseLocation
@@ -81,6 +84,10 @@ final class MailKeyTap {
             let why = type == .tapDisabledByTimeout ? "too slow" : "user input"
             note("tap turned off by macOS (\(why)); back on: \(tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false)")
             return false
+        }
+        if type == .keyDown, !sawKeySinceTapOn {
+            sawKeySinceTapOn = true
+            note("first key seen since tap on")
         }
         guard type == .keyDown, var key = Self.character(of: event) else { return false }
         // ⌃N and ⌃P are j and k, checked as the plain keys: a pending g or * is dropped, so
@@ -146,9 +153,16 @@ final class MailKeyTap {
         noteOnceAMinute("key passed: \(reason)", now: now)
     }
 
-    private func noteOnceAMinute(_ line: String, now: Date) {
-        if let lastPass, lastPass.reason == line, now.timeIntervalSince(lastPass.at) < 60 { return }
-        lastPass = (line, now)
+    /// A command key Mail's focus didn't allow, with the first reason (MailKeys.refusal);
+    /// once a minute per reason, whichever key it was.
+    func refused(key: Character, _ reason: String, role: String?, now: Date = .now) {
+        noteOnceAMinute("key \(key) passed: \(reason) (\(role ?? "no role"))", now: now, same: "refused: \(reason)")
+    }
+
+    private func noteOnceAMinute(_ line: String, now: Date, same: String? = nil) {
+        let same = same ?? line
+        if let lastPass, lastPass.reason == same, now.timeIntervalSince(lastPass.at) < 60 { return }
+        lastPass = (same, now)
         note(line)
     }
 
@@ -242,7 +256,7 @@ final class MailKeyTap {
             send: MailMenu.menuBar().flatMap { MailMenu.find(MailMenu.send, in: $0) }?.isEnabled) : false
         let action: MailKeys.Action? = if case .act(let action) = outcome { action } else { nil }
         let isEditable = (editable as? Bool) ?? false
-        let taken = MailKeys.mayTake(
+        let refusal = MailKeys.refusal(
             focusedRole: role,
             isEditable: isEditable,
             sendEnabled: sendEnabled,
@@ -254,14 +268,14 @@ final class MailKeyTap {
             action: action,
             gPrefix: outcome == .prefix("g")
         )
-        // Outside the list, in the viewer or a message window and nothing editable: why.
-        if (inViewer || inWindow || role == "AXWebArea"), !isEditable, !sendEnabled, let name = character(of: event) {
+        // Only command keys reach here, so naming the key never logs typing.
+        if let refusal, let name = character(of: event) {
+            MailKeyTap.shared.refused(key: name, refusal, role: role)
+        } else if refusal == nil, inViewer || inWindow || role == "AXWebArea", let name = character(of: event) {
             let place = inWindow ? "message window" : (inViewer ? "viewer, not the list" : "web area")
-            KeysLog.note("key \(name) in \(place) (\(role ?? "?")): \(taken ? "taken" : "passed, not a key for one message here")")
-        } else if inViewer || inWindow, let name = character(of: event) {
-            KeysLog.note("key \(name): passed, \(isEditable ? "editable focus" : "Send is on")")
+            KeysLog.note("key \(name) in \(place) (\(role ?? "?")): taken")
         }
-        return taken
+        return refusal == nil
     }
 
     /// Whether `element` is inside Mail's viewer window (identifier

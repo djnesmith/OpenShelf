@@ -139,13 +139,13 @@ struct MailKeysTests {
         let first = tap.takes(type: .keyDown, event: event, ownPanelHasKeyboard: true, ownPanelName: { "SnoozePanel" }, focusAllows: { _, _ in true })
         let second = tap.takes(type: .keyDown, event: event, ownPanelHasKeyboard: true, ownPanelName: { "SnoozePanel" }, focusAllows: { _, _ in true })
         #expect(!first && !second)
-        #expect(lines == ["key passed: an OpenShelf window has the keyboard (SnoozePanel)"])
-        #expect(!lines[0].contains("j"))
+        #expect(lines == ["first key seen since tap on", "key passed: an OpenShelf window has the keyboard (SnoozePanel)"])
+        #expect(!lines[1].contains("j"))
         let start = Date()
         tap.passed("Mail's focus didn't answer within 0.1 s", now: start)
         tap.passed("Mail's focus didn't answer within 0.1 s", now: start.addingTimeInterval(59))
         tap.passed("Mail's focus didn't answer within 0.1 s", now: start.addingTimeInterval(61))
-        #expect(lines.count == 3)
+        #expect(lines.count == 4)
         #expect(lines.last == "key passed: Mail's focus didn't answer within 0.1 s")
     }
 
@@ -180,6 +180,69 @@ struct MailKeysTests {
         #expect(first == "AXTable")
         #expect(waits == [0.1])
         #expect(lines.count == 2)
+    }
+
+    /// Each way Mail's focus can refuse a command key has its own reason, the first that
+    /// fails; nil exactly when mayTake takes the key.
+    @Test func everyRefusalHasItsReason() {
+        typealias Case = (role: String?, editable: Bool, send: Bool, modifiers: MailKeys.Modifiers, focus: Bool,
+                          viewer: Bool, window: Bool, action: MailKeys.Action?, g: Bool, reason: String?)
+        let cases: [Case] = [
+            ("AXTable", false, false, [], true, true, false, .nextMessage, false, nil),
+            ("AXTable", false, false, [], false, true, false, .nextMessage, false, "Mail doesn't have the keyboard"),
+            ("AXTable", false, false, .other, true, true, false, .nextMessage, false, "a modifier is held"),
+            ("AXTable", false, false, .shift, true, true, false, .nextMessage, false, nil),
+            ("AXTable", false, true, [], true, true, false, .nextMessage, false, "Send is on"),
+            ("AXTable", true, true, .other, true, true, false, .nextMessage, false, "a modifier is held"),
+            ("AXTable", true, true, [], true, true, false, .nextMessage, false, "Send is on"),
+            (nil, true, false, [], false, true, false, .nextMessage, false, "Mail doesn't have the keyboard"),
+            ("AXTable", true, false, [], true, true, false, .nextMessage, false, "focus is editable"),
+            (nil, false, false, [], true, true, false, .nextMessage, false, "focus has no role"),
+            ("AXTable", false, false, [], true, false, false, .nextMessage, false, "focus not in the main viewer"),
+            ("AXWebArea", false, false, [], true, false, false, .snooze, false, "focus not in the main viewer"),
+            ("AXGroup", false, false, [], true, false, false, .snooze, false, "focus not in the main viewer"),
+            ("AXTextField", false, false, [], true, true, false, .snooze, false, "focus is a text field"),
+            ("AXGroup", false, false, [], true, true, false, nil, true, nil),
+            ("AXGroup", false, false, [], true, true, false, nil, false, "a prefix outside the list"),
+            ("AXTextField", false, false, [], true, false, true, .snooze, false, "focus is a text field"),
+            ("AXGroup", false, false, [], true, false, true, nil, false, "no action yet in a message window"),
+            ("AXGroup", false, false, [], true, false, true, .snooze, false, nil),
+            ("AXGroup", false, false, [], true, false, true, .nextMessage, false, "not a key for one message"),
+            ("AXGroup", false, false, [], true, true, false, .clearSelection, false, "not a key for one message"),
+            ("AXGroup", false, false, [], true, true, false, .firstMessage, false, nil),
+        ]
+        for c in cases {
+            let reason = MailKeys.refusal(focusedRole: c.role, isEditable: c.editable, sendEnabled: c.send, modifiers: c.modifiers,
+                                          mailHasFocus: c.focus, inMessageViewer: c.viewer, inMessageWindow: c.window, action: c.action, gPrefix: c.g)
+            #expect(reason == c.reason, "\(c)")
+            #expect(MailKeys.mayTake(focusedRole: c.role, isEditable: c.editable, sendEnabled: c.send, modifiers: c.modifiers,
+                                     mailHasFocus: c.focus, inMessageViewer: c.viewer, inMessageWindow: c.window, action: c.action, gPrefix: c.g) == (c.reason == nil))
+        }
+    }
+
+    /// A refused command key is logged with its name, reason and role, once a minute per
+    /// reason whichever key; the first key after tap on is logged once.
+    @MainActor @Test func refusedKeysAndTheFirstKeyAreLogged() {
+        let tap = MailKeyTap()
+        var lines: [String] = []
+        tap.note = { lines.append($0) }
+        let start = Date()
+        tap.refused(key: "j", "Mail doesn't have the keyboard", role: "AXTable", now: start)
+        tap.refused(key: "k", "Mail doesn't have the keyboard", role: "AXTable", now: start.addingTimeInterval(30))
+        tap.refused(key: "k", "focus not in the main viewer", role: nil, now: start.addingTimeInterval(31))
+        tap.refused(key: "e", "Mail doesn't have the keyboard", role: "AXTable", now: start.addingTimeInterval(32))
+        #expect(lines == ["key j passed: Mail doesn't have the keyboard (AXTable)",
+                          "key k passed: focus not in the main viewer (no role)",
+                          "key e passed: Mail doesn't have the keyboard (AXTable)"])
+        lines = []
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: 38, keyDown: true)!
+        var j: [UniChar] = Array("j".utf16)
+        event.keyboardSetUnicodeString(stringLength: 1, unicodeString: &j)
+        let first = tap.takes(type: .keyDown, event: event, ownPanelHasKeyboard: false, focusAllows: { _, _ in false })
+        let second = tap.takes(type: .keyDown, event: event, ownPanelHasKeyboard: false, focusAllows: { _, _ in false })
+        #expect(!first && !second)
+        #expect(lines == ["first key seen since tap on"])
+        #expect(tap.sawKeySinceTapOn)
     }
 
     /// macOS turning the tap off is logged, with whether it came back on (no tap here).
