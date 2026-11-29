@@ -143,9 +143,27 @@ final class MailKeyTap {
     /// A key passed to Mail for `reason`, logged once a minute while the reason stays the
     /// same: no key name, since what passes here may be typing.
     func passed(_ reason: String, now: Date = .now) {
-        if let lastPass, lastPass.reason == reason, now.timeIntervalSince(lastPass.at) < 60 { return }
-        lastPass = (reason, now)
-        note("key passed: \(reason)")
+        noteOnceAMinute("key passed: \(reason)", now: now)
+    }
+
+    private func noteOnceAMinute(_ line: String, now: Date) {
+        if let lastPass, lastPass.reason == line, now.timeIntervalSince(lastPass.at) < 60 { return }
+        lastPass = (line, now)
+        note(line)
+    }
+
+    /// Mail's focus, read with `read(timeout)`: 0.1 s, then once more with 0.25 s, since a
+    /// busy Mac can miss the first (2026-11-29: keys passed for 17 minutes under heavy
+    /// load). Both together stay well under the second or so before macOS turns a slow tap
+    /// off. The first wait stays 0.1 s, so keys aren't slowed while Mail answers quickly.
+    func focusWithRetry<Focus>(now: Date = .now, _ read: (Float) -> Focus?) -> Focus? {
+        if let focus = read(0.1) { return focus }
+        if let focus = read(0.25) {
+            noteOnceAMinute("Mail's focus answered on the retry", now: now)
+            return focus
+        }
+        passed("Mail's focus didn't answer within 0.1 s and 0.25 s", now: now)
+        return nil
     }
 
     /// The window of OpenShelf's that has the keyboard, as the log names it.
@@ -202,11 +220,12 @@ final class MailKeyTap {
             return false
         }
         let app = AXUIElementCreateApplication(mail.processIdentifier)
-        AXUIElementSetMessagingTimeout(app, 0.1)
-        guard let focused = AXMenuNode.element(app, kAXFocusedUIElementAttribute) else {
-            MailKeyTap.shared.passed("Mail's focus didn't answer within 0.1 s")
-            return false
+        let found = MailKeyTap.shared.focusWithRetry { timeout in
+            AXUIElementSetMessagingTimeout(app, timeout)
+            return AXMenuNode.element(app, kAXFocusedUIElementAttribute)
         }
+        AXUIElementSetMessagingTimeout(app, 0.1)
+        guard let focused = found else { return false }
         var editable: CFTypeRef?
         AXUIElementCopyAttributeValue(focused, "AXEditable" as CFString, &editable)
         let role = AXMenuNode.string(focused, kAXRoleAttribute)

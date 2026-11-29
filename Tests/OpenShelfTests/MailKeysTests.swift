@@ -149,6 +149,39 @@ struct MailKeysTests {
         #expect(lines.last == "key passed: Mail's focus didn't answer within 0.1 s")
     }
 
+    /// Mail's focus is read at 0.1 s, then once more at 0.25 s; each outcome is logged
+    /// once a minute, with no key.
+    @MainActor @Test func focusIsReadOnceMoreWithALongerWait() {
+        let tap = MailKeyTap()
+        var lines: [String] = []
+        tap.note = { lines.append($0) }
+        var waits: [Float] = []
+        let start = Date()
+        let answered = tap.focusWithRetry(now: start) { (wait: Float) -> String? in
+            waits.append(wait)
+            return waits.count == 1 ? nil : "AXTable"
+        }
+        #expect(answered == "AXTable")
+        #expect(waits == [0.1, 0.25])
+        #expect(lines == ["Mail's focus answered on the retry"])
+        waits = []
+        let never = tap.focusWithRetry(now: start.addingTimeInterval(1)) { (wait: Float) -> String? in
+            waits.append(wait)
+            return nil
+        }
+        #expect(never == nil)
+        #expect(waits == [0.1, 0.25])
+        #expect(lines.last == "key passed: Mail's focus didn't answer within 0.1 s and 0.25 s")
+        waits = []
+        let first = tap.focusWithRetry(now: start.addingTimeInterval(2)) { (wait: Float) -> String? in
+            waits.append(wait)
+            return "AXTable"
+        }
+        #expect(first == "AXTable")
+        #expect(waits == [0.1])
+        #expect(lines.count == 2)
+    }
+
     /// macOS turning the tap off is logged, with whether it came back on (no tap here).
     @MainActor @Test func tapTurnedOffByMacOSIsLogged() {
         let event = CGEvent(keyboardEventSource: nil, virtualKey: 38, keyDown: true)!
