@@ -149,6 +149,49 @@ struct MailKeysTests {
         #expect(lines.last == "key passed: Mail's focus didn't answer within 0.1 s")
     }
 
+    /// A key that went down after the tap came on but never reached it is logged once per
+    /// Mail visit, with secure input's state; the toast only when secure input is on.
+    @MainActor @Test func keysThatNeverReachTheTapAreLogged() {
+        let tap = MailKeyTap()
+        var lines: [String] = []
+        var toasts = 0
+        var age: TimeInterval = 1
+        var secure = true
+        tap.note = { lines.append($0) }
+        tap.showBlockedToast = { toasts += 1 }
+        tap.secondsSinceAKey = { age }
+        tap.secureInputOn = { secure }
+        let start = Date()
+        tap.tapIsOn(now: start)
+        age = 3
+        tap.checkForBlindTap(now: start.addingTimeInterval(2))
+        age = 0.1
+        tap.checkForBlindTap(now: start.addingTimeInterval(2))
+        #expect(lines.isEmpty)
+        age = 1
+        tap.checkForBlindTap(now: start.addingTimeInterval(2))
+        tap.checkForBlindTap(now: start.addingTimeInterval(4))
+        #expect(lines == ["keys typed in Mail but none reached the tap (secure input on)"])
+        #expect(toasts == 1)
+        #expect(tap.secureInputWord == "secure input on")
+
+        lines = []
+        secure = false
+        tap.tapIsOn(now: start)
+        tap.checkForBlindTap(now: start.addingTimeInterval(2))
+        #expect(lines == ["keys typed in Mail but none reached the tap (secure input off)"])
+        #expect(toasts == 1)
+        #expect(tap.secureInputWord == "secure input off")
+
+        lines = []
+        tap.tapIsOn(now: start)
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: 38, keyDown: true)!
+        let taken = tap.takes(type: .keyDown, event: event, ownPanelHasKeyboard: true, ownPanelName: { "SnoozePanel" }, focusAllows: { _, _ in true })
+        #expect(!taken)
+        tap.checkForBlindTap(now: start.addingTimeInterval(2))
+        #expect(lines.allSatisfy { !$0.contains("none reached") })
+    }
+
     /// Mail's focus is read at 0.1 s, then once more at 0.25 s; each outcome is logged
     /// once a minute, with no key.
     @MainActor @Test func focusIsReadOnceMoreWithALongerWait() {

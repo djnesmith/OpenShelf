@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 
 /// The single-key layer's key tap (MAIL-PLAN slice E). Off by default; installed only
 /// while the setting is on and Mail is in front, removed as soon as Mail isn't. It takes
@@ -24,6 +25,19 @@ final class MailKeyTap {
     private var lastPass: (reason: String, at: Date)?
     /// Whether a key has reached the tap since it was turned on: one line proves it is alive.
     var sawKeySinceTapOn = false
+    /// Another app's secure keyboard input hides every key from the tap (a password field,
+    /// a terminal's Secure Keyboard Entry). Which app holds it can't be read: the session's
+    /// secure-input pid is just the app in front. Replaced in tests.
+    var secureInputOn: () -> Bool = { IsSecureEventInputEnabled() }
+    /// Seconds since any key went down, counted below the tap, so it counts keys secure
+    /// input hides from it (checked 2026-11-29). Replaced in tests.
+    var secondsSinceAKey: () -> TimeInterval = { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown) }
+    var showBlockedToast: @MainActor () -> Void = {
+        ToastController.shared.show(Toast(systemImage: "keyboard", title: "Mail keys are blocked", subtitle: "Another app has secure keyboard input on"), for: .seconds(4))
+    }
+    private(set) var tapOnAt = Date.distantFuture
+    private var reportedBlind = false
+    private var blindTimer: Timer?
 
     var isInstalled: Bool { tap != nil }
 
@@ -48,7 +62,7 @@ final class MailKeyTap {
             return
         }
         tap = port
-        sawKeySinceTapOn = false
+        tapIsOn()
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { event in
             guard event.clickCount == 2 else { return }
             let point = NSEvent.mouseLocation
@@ -57,11 +71,40 @@ final class MailKeyTap {
         source = CFMachPortCreateRunLoopSource(nil, port, 0)
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: port, enable: true)
-        note("tap on: Mail in front")
+        note("tap on: Mail in front; \(secureInputWord)")
+        blindTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
+            MainActor.assumeIsolated { MailKeyTap.shared.checkForBlindTap() }
+        }
+    }
+
+    var secureInputWord: String { "secure input \(secureInputOn() ? "on" : "off")" }
+
+    func tapIsOn(now: Date = .now) {
+        sawKeySinceTapOn = false
+        reportedBlind = false
+        tapOnAt = now
+    }
+
+    /// A key went down after the tap came on, yet none reached it: logged once per Mail
+    /// visit, with a toast when secure input explains it. A key in the last 0.3 s is left
+    /// for the next check, since it may be the one that switched away from Mail.
+    func checkForBlindTap(now: Date = .now) {
+        guard !sawKeySinceTapOn, !reportedBlind else { return }
+        let age = secondsSinceAKey()
+        guard age > 0.3, age < now.timeIntervalSince(tapOnAt) else { return }
+        reportedBlind = true
+        let secure = secureInputOn()
+        note("keys typed in Mail but none reached the tap (secure input \(secure ? "on" : "off"))")
+        if secure { showBlockedToast() }
     }
 
     func remove() {
-        if tap != nil { note("tap off: Mail not in front") }
+        blindTimer?.invalidate()
+        blindTimer = nil
+        if tap != nil {
+            checkForBlindTap()
+            note("tap off: Mail not in front; \(secureInputWord)")
+        }
         pending = nil
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
         clickMonitor = nil
