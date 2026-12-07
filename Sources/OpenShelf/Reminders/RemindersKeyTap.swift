@@ -239,6 +239,9 @@ enum RemindersKeyActions {
             return
         }
         guard let list = listIfStillAllowed() else { return }
+        if RemindersKeys.needsSelection(action), (selectedRows(list) ?? []).isEmpty {
+            return say("Nothing selected", "Select a reminder first")
+        }
         switch action {
         case .next: move(list, by: 1)
         case .previous: move(list, by: -1)

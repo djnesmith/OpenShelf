@@ -143,6 +143,15 @@ struct RemindersKeysTests {
         #expect(RemindersCheckText.undoActions.contains(String(RemindersKeys.deleteUndoTitle.dropFirst("Undo ".count))))
     }
 
+    @Test func actionsOnTheSelectionNeedOne() {
+        for action: RemindersKeys.Action in [.complete, .delete, .dueDate, .clearDueDate] {
+            #expect(RemindersKeys.needsSelection(action))
+        }
+        for action: RemindersKeys.Action in [.next, .previous, .undo, .showKeys] {
+            #expect(!RemindersKeys.needsSelection(action))
+        }
+    }
+
     @Test func helpNamesDueDateNeverSnooze() {
         let text = RemindersKeys.helpText
         #expect(text.contains("Due Date"))

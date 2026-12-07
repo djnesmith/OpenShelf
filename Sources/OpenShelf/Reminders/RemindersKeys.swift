@@ -83,6 +83,13 @@ enum RemindersKeys {
         return nil
     }
 
+    /// Keys that act on the selected reminders. With none selected, Reminders turns their
+    /// menu items off or hides them (Check Reminders look 4), so the key says "Nothing
+    /// selected" instead of naming a missing item.
+    static func needsSelection(_ action: Action) -> Bool {
+        [.complete, .delete, .dueDate, .clearDueDate].contains(action)
+    }
+
     /// A held key repeats: only j and k repeat; any other key's repeats do nothing, so a
     /// held x never deletes the next reminder.
     static func repeats(_ action: Action) -> Bool {
