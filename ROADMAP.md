@@ -917,6 +917,9 @@ sometimes doesn't and i don't know why. so command shift enter would send and Ar
   - Notes: j/k move, c new note, v move to a folder, / search, pin, ? the list.
 - Would reuse the Mail key layer (I4): the same fail-open rules, off by default, only while that app has the keyboard, never while typing in a note or a reminder's text.
 - Unknown: whether Reminders and Notes expose enough through their menus and Accessibility. Needs first a read-only check like Check Mail for each app.
+- Future, not designed (David, 2026-12-07: "also looks like could add a quick pick for location and when messaging as future features too"; "those would be good to have text fields to select"): Reminders' Info has Location and When Messaging switches (Check Reminders look 8).
+  - A quick pick for **Location**: a text field to type a place into and choose it, like the list picker.
+  - A quick pick for **When Messaging**: a text field to type a person into and choose them.
 
 ### Considered and not a fit
 
