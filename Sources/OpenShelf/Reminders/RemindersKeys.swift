@@ -172,16 +172,16 @@ enum RemindersKeys {
         return focus.isSidebar ? .focusList : .pass
     }
 
-    // MARK: b with a typed date (the QuickBar route; the write waits for look E)
+    // MARK: b with a typed date (the QuickBar route, Check Reminders look 9)
 
     /// Whether the typed text names a time of day: a clock time ("2pm", "14:30", "noon"),
     /// a part of the day ("tonight", "tomorrow morning"), or minutes or hours from now
-    /// ("5", "2h", "in 3 hours"). Otherwise the due date is the day alone (all-day), as
-    /// Edit › Mark Due Date As › Tomorrow sets it; Mail's parser fills in 7am, which is
-    /// dropped then.
+    /// ("5", "2h", "in 3 hours"). Otherwise only the day is written: the Time field is left
+    /// as it is (a time the reminder had is kept; none stays none). Mail's parser fills in
+    /// 7am, which is dropped then.
     static func typedTime(_ text: String) -> Bool {
         let typed = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        let clock = #"\d\s*(am|pm)\b|\d:\d|\bnoon\b|\bmidnight\b|\bmorning\b|\bafternoon\b|\bevening\b|\btonight\b"#
+        let clock = #"\d\s*(am|pm)\b|\d:\d|\bnoon\b|\bmidnight\b|\bmorning\b|\bafternoon\b|\bevening\b|\btonight\b|\bnight\b"#
         if typed.range(of: clock, options: .regularExpression) != nil { return true }
         let hoursOrMinutes = #"^(in )?(\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten)\s*(m|min|mins|minute|minutes|h|hr|hrs|hour|hours)?( from now)?$"#
         return typed.range(of: hoursOrMinutes, options: .regularExpression) != nil
@@ -270,20 +270,78 @@ enum RemindersKeys {
         return formatter
     }
 
-    /// Whether what the fields show now is what was asked: the same day, and (when a time
-    /// was typed) the same hour and minute. Anything unread is a mismatch.
-    static func dueDateLanded(date: Date, setsTime: Bool, shownDate: String?, shownTime: String?, now: Date, calendar: Calendar, locale: Locale = .current) -> Bool {
-        guard let shownDate, let day = shownDay(shownDate, now: now, calendar: calendar, locale: locale),
-              day == calendar.dateComponents([.year, .month, .day], from: date) else { return false }
-        guard setsTime else { return true }
-        guard let shownTime, let time = RemindersKeys.shownTime(shownTime, calendar: calendar, locale: locale) else { return false }
-        return time == calendar.dateComponents([.hour, .minute], from: date)
+    /// Whether `text` is a weekday name ("Friday", "Fri") for `date`, a day 1 to 6 days
+    /// ahead: how a date field may show this week's days.
+    static func weekdayShown(_ text: String, is date: Date, now: Date, calendar: Calendar, locale: Locale = .current) -> Bool {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
+        guard (1...6).contains(days) else { return false }
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        let index = calendar.component(.weekday, from: date) - 1
+        let names = [formatter.weekdaySymbols, formatter.shortWeekdaySymbols, formatter.standaloneWeekdaySymbols].compactMap { $0?[index].lowercased() }
+        return names.contains(text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
+
+    /// Whether the reminder's row, out of editing, shows the due date asked for. The row's
+    /// due line is Reminders' own rendering (looks 7 and 9: e.g. 17 characters for
+    /// "Tomorrow, 9:00 AM"), never the text OpenShelf wrote. Read as a day, then a time,
+    /// split at commas (a day may hold one: "Dec 12, 2026"). The day must match; with a
+    /// typed time the time must too. Anything unread is a mismatch.
+    static func rowShowsDue(_ line: String?, date: Date, setsTime: Bool, now: Date, calendar: Calendar, locale: Locale = .current) -> Bool {
+        guard let line else { return false }
+        let parts = line.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        let wanted = calendar.dateComponents([.year, .month, .day], from: date)
+        for split in stride(from: parts.count, through: 1, by: -1) {
+            let dayText = parts[0..<split].joined(separator: ", ")
+            let dayMatches = shownDay(dayText, now: now, calendar: calendar, locale: locale) == wanted
+                || weekdayShown(dayText, is: date, now: now, calendar: calendar, locale: locale)
+            guard dayMatches else { continue }
+            guard setsTime else { return true }
+            let wantedTime = calendar.dateComponents([.hour, .minute], from: date)
+            return parts[split...].contains { shownTime($0, calendar: calendar, locale: locale) == wantedTime }
+        }
+        return false
     }
 
     /// How the toast says the due date: "Fri, Dec 12 at 2:00 PM", or "Fri, Dec 12" for a day.
     static func describeDue(_ date: Date, setsTime: Bool, calendar: Calendar) -> String {
         let full = SnoozeTime.describe(date, calendar: calendar)
         return setsTime ? full : full.components(separatedBy: " at ")[0]
+    }
+
+    /// How many times Edit › Undo may be pressed after a mismatch: once per write Reminders
+    /// took, and only when Undo names a due date change now but didn't before OpenShelf
+    /// wrote (otherwise an earlier change of David's can't be told from ours).
+    static func undoCount(writes: Int, undoBefore: String?, undoNow: String?) -> Int {
+        guard writes > 0, undoBefore.map(dueDateUndoTitles.contains) != true, undoNow.map(dueDateUndoTitles.contains) == true else { return 0 }
+        return min(writes, 2)
+    }
+
+    /// What a typed-date run came to.
+    struct TypedDueDateRun: Equatable {
+        var dateBarShown = true
+        /// Date and Time writes Reminders accepted (set and confirmed).
+        var writes = 0
+        var dialog = false
+        var outOfTime = false
+        var landed = false
+        var focusBack = true
+        var undone = 0
+        /// Undo already named a due date change before OpenShelf wrote.
+        var undoAmbiguous = false
+    }
+
+    static func typedDueDateOutcome(_ run: TypedDueDateRun, when: String) -> TypedDueDateResult {
+        let cursor = run.focusBack ? "" : "; the cursor is still in the reminder"
+        if run.dialog { return .waiting }
+        if !run.dateBarShown { return .notSet("Reminders' date bar didn't show" + cursor) }
+        if run.writes == 0 { return .notSet((run.outOfTime ? "Out of time" : "Reminders didn't take the date") + cursor) }
+        if run.landed { return .set(when, focusBack: run.focusBack) }
+        let what = run.outOfTime ? "Out of time" : "Reminders didn't show the date typed"
+        if run.undone > 0 { return .halfDone(what + cursor, undone: true) }
+        return .halfDone(what + (run.undoAmbiguous ? "; not undone: an earlier date change is on Undo" : "") + cursor, undone: false)
     }
 
     enum TypedDueDateResult: Equatable {
@@ -293,6 +351,8 @@ enum RemindersKeys {
         case notSet(String)
         /// A step failed after a change; `undone`: Edit › Undo took it back.
         case halfDone(String, undone: Bool)
+        /// A Reminders dialog came up (a repeating reminder): David answers it.
+        case waiting
     }
 
     /// The keys.log line for a result: what happened, never the date.
@@ -301,6 +361,7 @@ enum RemindersKeys {
         case .set(_, let focusBack): "set\(focusBack ? "" : ", list doesn't have the keyboard")"
         case .notSet(let reason): "not set: \(reason)"
         case .halfDone(let what, let undone): "half done: \(what)\(undone ? ", undone" : ", not undone")"
+        case .waiting: "a Reminders dialog is up; nothing more written"
         }
     }
 
@@ -311,7 +372,8 @@ enum RemindersKeys {
         case .set(let when, focusBack: false): ("Due Date: \(when)", "The cursor is still in the reminder: click the list before typing keys")
         case .notSet(let reason): ("Due Date not set", reason)
         case .halfDone(let what, undone: true): ("Due Date not set", "\(what); undone")
-        case .halfDone(let what, undone: false): ("Due Date only partly set", "\(what); check the reminder (⌘Z may undo it)")
+        case .halfDone(let what, undone: false): ("Due Date may have changed", "\(what); check the reminder (⌘Z may undo it)")
+        case .waiting: ("Reminders is asking about this reminder", "Answer it there; OpenShelf wrote nothing more")
         }
     }
 

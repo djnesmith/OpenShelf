@@ -364,7 +364,8 @@ struct RemindersKeysTests {
     }
 
     @Test func aTimeIsTypedOnlyWhenOneIsNamed() {
-        for text in ["fri 2pm", "Dec 3 9:30", "14:30", "noon", "tonight", "tomorrow morning", "this afternoon", "5", "2h", "in 3 hours", "two hours", "45 min from now"] {
+        for text in ["fri 2pm", "Dec 3 9:30", "14:30", "noon", "tonight", "tomorrow morning", "this afternoon", "5", "2h", "in 3 hours", "two hours", "45 min from now",
+                     "tomorrow night", "friday night"] {
             #expect(RemindersKeys.typedTime(text), "\(text)")
         }
         for text in ["fri", "tomorrow", "dec 3", "12/3", "3d", "2w", "next week", "in two days", "monday after next", "end of month", "1 month", ""] {
@@ -386,7 +387,8 @@ struct RemindersKeysTests {
         #expect(RemindersKeys.typedDueDateToast(.set("Fri, Dec 12", focusBack: false)).1?.contains("cursor is still in the reminder") == true)
         #expect(RemindersKeys.typedDueDateToast(.notSet("The selection changed")) == ("Due Date not set", "The selection changed"))
         #expect(RemindersKeys.typedDueDateToast(.halfDone("Time not set", undone: true)) == ("Due Date not set", "Time not set; undone"))
-        #expect(RemindersKeys.typedDueDateToast(.halfDone("Time not set", undone: false)).0 == "Due Date only partly set")
+        #expect(RemindersKeys.typedDueDateToast(.halfDone("Time not set", undone: false)).0 == "Due Date may have changed")
+        #expect(RemindersKeys.typedDueDateToast(.waiting).0 == "Reminders is asking about this reminder")
     }
 
     /// What is written into the QuickBar, and how what it shows afterwards is read back.
@@ -414,24 +416,62 @@ struct RemindersKeysTests {
         #expect(RemindersKeys.shownTime("9:00 AM", calendar: calendar, locale: us) == DateComponents(hour: 9, minute: 0))
         #expect(RemindersKeys.shownTime("later", calendar: calendar, locale: us) == nil)
 
-        func landed(_ date: String?, _ time: String?, setsTime: Bool) -> Bool {
-            RemindersKeys.dueDateLanded(date: friday2pm, setsTime: setsTime, shownDate: date, shownTime: time, now: now, calendar: calendar, locale: us)
+        // The row's own due line, out of editing.
+        func shows(_ line: String?, setsTime: Bool) -> Bool {
+            RemindersKeys.rowShowsDue(line, date: friday2pm, setsTime: setsTime, now: now, calendar: calendar, locale: us)
         }
-        #expect(landed("Fri, Nov 20", "2:00 PM", setsTime: true))
-        #expect(landed("Nov 20, 2026", nil, setsTime: false))
-        #expect(!landed("Nov 21, 2026", "2:00 PM", setsTime: true))
-        #expect(!landed("Fri, Nov 20", "3:00 PM", setsTime: true))
-        #expect(!landed("Fri, Nov 20", nil, setsTime: true))
-        #expect(!landed(nil, "2:00 PM", setsTime: true))
-        #expect(!landed("Date", nil, setsTime: false))
+        #expect(shows("Fri, Nov 20, 2:00 PM", setsTime: true))
+        #expect(shows("Nov 20, 2026, 2:00 PM", setsTime: true))
+        #expect(shows("Friday, 2:00 PM", setsTime: true))
+        #expect(shows("11/20/26", setsTime: false))
+        #expect(shows("Friday, 9:00 AM", setsTime: false))
+        #expect(!shows("Friday, 3:00 PM", setsTime: true))
+        #expect(!shows("Friday", setsTime: true))
+        #expect(!shows("Saturday, 2:00 PM", setsTime: true))
+        #expect(!shows("Today, 2:00 PM", setsTime: true))
+        #expect(!shows(nil, setsTime: false))
+        #expect(!shows("", setsTime: false))
+        // A weekday stands for a day 1 to 6 days ahead only.
+        let nextWeekFriday = calendar.date(byAdding: .day, value: 7, to: friday2pm)!
+        #expect(!RemindersKeys.weekdayShown("Friday", is: nextWeekFriday, now: now, calendar: calendar, locale: us))
+        #expect(RemindersKeys.weekdayShown("Fri", is: friday2pm, now: now, calendar: calendar, locale: us))
 
         #expect(RemindersKeys.describeDue(friday2pm, setsTime: true, calendar: calendar) == "Fri, Nov 20 at 2:00 PM")
         #expect(RemindersKeys.describeDue(friday2pm, setsTime: false, calendar: calendar) == "Fri, Nov 20")
     }
 
+    /// Undo is pressed once per write Reminders took, only when Undo names a due date
+    /// change now and didn't before.
+    @Test func undoOnlyTakesBackOurOwnWrites() {
+        #expect(RemindersKeys.undoCount(writes: 2, undoBefore: "Undo Typing", undoNow: "Undo Time Change") == 2)
+        #expect(RemindersKeys.undoCount(writes: 1, undoBefore: nil, undoNow: "Undo Due Date Change") == 1)
+        #expect(RemindersKeys.undoCount(writes: 0, undoBefore: nil, undoNow: "Undo Due Date Change") == 0)
+        #expect(RemindersKeys.undoCount(writes: 1, undoBefore: "Undo Due Date Change", undoNow: "Undo Due Date Change") == 0)
+        #expect(RemindersKeys.undoCount(writes: 1, undoBefore: nil, undoNow: "Undo Typing") == 0)
+        #expect(RemindersKeys.undoCount(writes: 1, undoBefore: nil, undoNow: nil) == 0)
+    }
+
+    /// Every way a run can end, and what David is told.
+    @Test func typedDateOutcomes() {
+        typealias Run = RemindersKeys.TypedDueDateRun
+        func outcome(_ run: Run) -> RemindersKeys.TypedDueDateResult { RemindersKeys.typedDueDateOutcome(run, when: "Fri") }
+        #expect(outcome(Run(writes: 1, dialog: true)) == .waiting)
+        #expect(outcome(Run(dateBarShown: false)) == .notSet("Reminders' date bar didn't show"))
+        #expect(outcome(Run(dateBarShown: false, focusBack: false)) == .notSet("Reminders' date bar didn't show; the cursor is still in the reminder"))
+        #expect(outcome(Run(writes: 0)) == .notSet("Reminders didn't take the date"))
+        #expect(outcome(Run(writes: 0, outOfTime: true)) == .notSet("Out of time"))
+        #expect(outcome(Run(writes: 2, landed: true)) == .set("Fri", focusBack: true))
+        #expect(outcome(Run(writes: 2, landed: true, focusBack: false)) == .set("Fri", focusBack: false))
+        #expect(outcome(Run(writes: 2, undone: 2)) == .halfDone("Reminders didn't show the date typed", undone: true))
+        // A write Reminders took is never reported as "not set".
+        #expect(outcome(Run(writes: 1)) == .halfDone("Reminders didn't show the date typed", undone: false))
+        #expect(outcome(Run(writes: 1, undoAmbiguous: true)) == .halfDone("Reminders didn't show the date typed; not undone: an earlier date change is on Undo", undone: false))
+        #expect(outcome(Run(writes: 1, outOfTime: true)) == .halfDone("Out of time", undone: false))
+    }
+
     @Test func typedDateLogLinesHoldNoDate() {
         let results: [RemindersKeys.TypedDueDateResult] = [.set("Fri, Nov 20 at 2:00 PM", focusBack: true), .set("Fri, Nov 20", focusBack: false),
-                                                           .notSet("The selection changed"), .halfDone("Reminders didn't show the date typed", undone: true)]
+                                                           .notSet("The selection changed"), .halfDone("Reminders didn't show the date typed", undone: true), .waiting]
         for result in results {
             let line = RemindersKeys.logLine(result)
             #expect(!line.contains("Nov") && !line.contains("2:00"), "\(line)")
