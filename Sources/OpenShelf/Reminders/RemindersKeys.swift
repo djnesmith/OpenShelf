@@ -305,6 +305,12 @@ enum RemindersKeys {
         return false
     }
 
+    /// A due line's shape for keys.log, with no value in it: letters become "a", digits
+    /// "9" ("Today, 9:00 AM" → "aaaaa, 9:99 aa").
+    static func dueLineShape(_ line: String) -> String {
+        String(line.map { $0.isLetter ? "a" : $0.isNumber ? "9" : $0 })
+    }
+
     /// How the toast says the due date: "Fri, Dec 12 at 2:00 PM", or "Fri, Dec 12" for a day.
     static func describeDue(_ date: Date, setsTime: Bool, calendar: Calendar) -> String {
         let full = SnoozeTime.describe(date, calendar: calendar)
@@ -326,6 +332,11 @@ enum RemindersKeys {
         var writes = 0
         var dialog = false
         var outOfTime = false
+        /// A time was typed but Reminders showed no Time field to put it in.
+        var noTimeField = false
+        /// After the write, no row in the list has the reminder's title: it left the list
+        /// shown (a Today list and a date that isn't today), so its due line can't be read.
+        var leftList = false
         var landed = false
         var focusBack = true
         var undone = 0
@@ -339,7 +350,9 @@ enum RemindersKeys {
         if !run.dateBarShown { return .notSet("Reminders' date bar didn't show" + cursor) }
         if run.writes == 0 { return .notSet((run.outOfTime ? "Out of time" : "Reminders didn't take the date") + cursor) }
         if run.landed { return .set(when, focusBack: run.focusBack) }
-        let what = run.outOfTime ? "Out of time" : "Reminders didn't show the date typed"
+        let what = run.leftList ? "The reminder left this list, so its date couldn't be checked"
+            : run.noTimeField ? "Reminders' time field didn't show"
+            : run.outOfTime ? "Out of time" : "Reminders didn't show the date typed"
         if run.undone > 0 { return .halfDone(what + cursor, undone: true) }
         return .halfDone(what + (run.undoAmbiguous ? "; not undone: an earlier date change is on Undo" : "") + cursor, undone: false)
     }

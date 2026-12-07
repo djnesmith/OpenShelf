@@ -474,7 +474,8 @@ enum RemindersKeyActions {
     /// OK (2026-12-07, via orc): only the selected reminder's Date and Time fields are set,
     /// and focus is moved only to show the QuickBar and to give the list the keyboard back.
     /// Order: the same row and title are checked; the cursor goes into the title so the
-    /// QuickBar shows; Date (and Time, when one was typed) are set and confirmed, stopping at
+    /// QuickBar shows; Time (when typed and the reminder shows one) then Date, or Date then
+    /// Time for a reminder with no time yet, are set and confirmed, stopping at
     /// a Reminders dialog or at `typedDueDateCap`; the list gets the keyboard back; the row's
     /// own due line is read; on a mismatch Edit › Undo is pressed once per write Reminders
     /// took, only while it reads "Undo Due Date Change" or "Undo Time Change" and didn't
@@ -522,23 +523,41 @@ enum RemindersKeyActions {
         if let dateField {
             AXUIElementSetMessagingTimeout(dateField, 0.1)
             step("date field found")
-            if inTime(), setAndConfirm(dateField, RemindersKeys.fieldDate(date, calendar: .current), name: "date") { run.writes += 1 }
-            step("date \(run.writes == 1 ? "set" : "not set")")
-            run.dialog = dialogUp(app: app, window: window)
-            if run.writes == 1, setsTime, !run.dialog {
-                // The Time field may show only once the reminder has a date: looked for a little.
-                var timeField: AXUIElement?
-                while timeField == nil, inTime() {
-                    timeField = element(withID: RemindersKeys.quickBarTimeID, in: row, depth: 0).flatMap { group in
-                        AXMenuNode.childElements(group).first { AXMenuNode.string($0, kAXRoleAttribute) == kAXTextFieldRole }
-                    }
-                    if timeField == nil { try? await Task.sleep(for: .milliseconds(50)) }
+            // A reminder that already has a time shows a Time field (look 9). The time goes in
+            // first, on the day the reminder already has: a new date can take the row out of
+            // view (a Today list) or rebuild it, and with it the Time field (David's runs on
+            // 2026-12-07, on a reminder due today).
+            let timeBefore = setsTime ? timeField(in: row) : nil
+            if let timeBefore, inTime() {
+                AXUIElementSetMessagingTimeout(timeBefore, 0.1)
+                if setAndConfirm(timeBefore, RemindersKeys.fieldTime(date, calendar: .current), name: "time") { run.writes += 1 }
+                step("time first: \(run.writes == 1 ? "set" : "not set")")
+                run.dialog = dialogUp(app: app, window: window)
+            }
+            let timeDone = timeBefore != nil && run.writes == 1
+            if !run.dialog, timeBefore == nil || timeDone, inTime() {
+                let before = run.writes
+                if setAndConfirm(dateField, RemindersKeys.fieldDate(date, calendar: .current), name: "date") { run.writes += 1 }
+                step("date \(run.writes > before ? "set" : "not set")")
+                run.dialog = dialogUp(app: app, window: window)
+            }
+            let editing = editingCell(app)
+            step("after the date: row readable \(AXMenuNode.string(row, kAXRoleAttribute) != nil ? "yes" : "no"), cell being edited \(editing == nil ? "not found" : "found")")
+            // A reminder with no date shows no Time field until it has one: looked for after
+            // the date, for 400 ms, in the cell being edited (the row may have been rebuilt).
+            if setsTime, timeBefore == nil, run.writes == 1, !run.dialog {
+                var field: AXUIElement?
+                let lookUntil = clock.now + .milliseconds(400)
+                while field == nil, inTime(), clock.now < lookUntil {
+                    field = timeField(in: editingCell(app) ?? row)
+                    if field == nil { try? await Task.sleep(for: .milliseconds(50)) }
                 }
-                if let timeField, inTime() {
-                    AXUIElementSetMessagingTimeout(timeField, 0.1)
-                    if setAndConfirm(timeField, RemindersKeys.fieldTime(date, calendar: .current), name: "time") { run.writes += 1 }
+                run.noTimeField = field == nil
+                if let field, inTime() {
+                    AXUIElementSetMessagingTimeout(field, 0.1)
+                    if setAndConfirm(field, RemindersKeys.fieldTime(date, calendar: .current), name: "time") { run.writes += 1 }
                 }
-                step(timeField == nil ? "no time field" : "time \(run.writes == 2 ? "set" : "not set")")
+                step(field == nil ? "no time field" : "time \(run.writes == 2 ? "set" : "not set")")
                 run.dialog = dialogUp(app: app, window: window)
             }
             run.outOfTime = !inTime()
@@ -553,10 +572,15 @@ enum RemindersKeyActions {
         guard run.writes > 0 else { return RemindersKeys.typedDueDateOutcome(run, when: "") }
         // Reminders' own rendering of the due date, out of editing: not the text written.
         try? await Task.sleep(for: .milliseconds(200))
-        let line = dueLine(in: row)
+        // The reminder's row out of editing, found again by its title (in memory only); one
+        // match or none.
+        let matches = (rows(list) ?? []).filter { titleField(in: $0).flatMap { AXMenuNode.string($0, kAXValueAttribute) } == titleAtOpen }
+        step("rows with that title: \(matches.count)")
+        run.leftList = matches.isEmpty
+        let line = matches.count == 1 ? dueLine(in: matches[0]) : nil
         run.landed = RemindersKeys.rowShowsDue(line, date: date, setsTime: setsTime, now: .now, calendar: .current)
         let undoNow = undoTitle()
-        step("row shows \(run.landed ? "the date asked" : "another date or none") (due line \(line.map { "\($0.count) characters" } ?? "none")); Undo now: \(undoNow.map(RemindersCheckText.menuTitle) ?? "unread")")
+        step("row shows \(run.landed ? "the date asked" : "another date or none") (due line \(line.map { "shaped \"\(RemindersKeys.dueLineShape($0))\"" } ?? "none")); Undo now: \(undoNow.map(RemindersCheckText.menuTitle) ?? "unread")")
         if !run.landed {
             var allowed = RemindersKeys.undoCount(writes: run.writes, undoBefore: undoBefore, undoNow: undoNow)
             while allowed > 0, let undo = undoTitle(), RemindersKeys.dueDateUndoTitles.contains(undo), press(["Edit", undo]) {
@@ -568,6 +592,26 @@ enum RemindersKeyActions {
         }
         let when = RemindersKeys.describeDue(date, setsTime: setsTime, calendar: .current) + (setsTime ? "" : " (its time, if any, kept)")
         return RemindersKeys.typedDueDateOutcome(run, when: when)
+    }
+
+    /// The QuickBar's Time text field: the text field inside RemindersList.QuickBar.ID.Time
+    /// (look 9), or nil when Reminders shows none.
+    private static func timeField(in cell: AXUIElement) -> AXUIElement? {
+        element(withID: RemindersKeys.quickBarTimeID, in: cell, depth: 0).flatMap { group in
+            AXMenuNode.childElements(group).first { AXMenuNode.string($0, kAXRoleAttribute) == kAXTextFieldRole }
+        }
+    }
+
+    /// The TTRMRemindersListCellView holding the app's focused element (the reminder being
+    /// edited), 8 levels up at most.
+    static func editingCell(_ app: AXUIElement) -> AXUIElement? {
+        var node = AXMenuNode.element(app, kAXFocusedUIElementAttribute)
+        for _ in 0..<8 {
+            guard let current = node else { return nil }
+            if AXMenuNode.string(current, kAXIdentifierAttribute) == "TTRMRemindersListCellView" { return current }
+            node = AXMenuNode.element(current, kAXParentAttribute)
+        }
+        return nil
     }
 
     /// The row's due line: the static text of its TTRMRemindersListCellView (looks 7 and 9),

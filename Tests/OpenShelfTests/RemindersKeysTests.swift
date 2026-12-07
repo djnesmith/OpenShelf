@@ -467,6 +467,15 @@ struct RemindersKeysTests {
         #expect(outcome(Run(writes: 1)) == .halfDone("Reminders didn't show the date typed", undone: false))
         #expect(outcome(Run(writes: 1, undoAmbiguous: true)) == .halfDone("Reminders didn't show the date typed; not undone: an earlier date change is on Undo", undone: false))
         #expect(outcome(Run(writes: 1, outOfTime: true)) == .halfDone("Out of time", undone: false))
+        #expect(outcome(Run(writes: 1, noTimeField: true, undone: 1)) == .halfDone("Reminders' time field didn't show", undone: true))
+        // A reminder that left the list shown (a Today list) can't be read back: undone, and said why.
+        #expect(outcome(Run(writes: 2, noTimeField: false, leftList: true, undone: 2))
+                == .halfDone("The reminder left this list, so its date couldn't be checked", undone: true))
+    }
+
+    @Test func dueLineShapeHoldsNoValue() {
+        #expect(RemindersKeys.dueLineShape("Today, 9:00 AM") == "aaaaa, 9:99 aa")
+        #expect(RemindersKeys.dueLineShape("") == "")
     }
 
     @Test func typedDateLogLinesHoldNoDate() {
