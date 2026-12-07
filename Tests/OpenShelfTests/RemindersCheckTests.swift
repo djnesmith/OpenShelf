@@ -66,6 +66,15 @@ struct RemindersCheckTests {
         #expect(RemindersCheckText.rowsToRead(count: -1, selected: [0]) == [])
     }
 
+    /// Actions are listed so a look shows how a popover closes; a custom action's name can
+    /// carry a reminder's words, so it is only counted.
+    @Test func standardActionsAreWrittenCustomOnesCounted() {
+        #expect(RemindersCheckText.actions(["AXPress", "AXCancel", "AXShowMenu"]) == "AXPress, AXCancel, AXShowMenu")
+        #expect(RemindersCheckText.actions(["AXPress", "Name:Buy milk\nTarget:0x0\nSelector:(null)", "AXRaise"]) == "AXPress, AXRaise, 1 custom")
+        #expect(RemindersCheckText.actions(["Buy milk"]) == "1 custom")
+        #expect(RemindersCheckText.actions(["AX Press"]) == "1 custom")
+    }
+
     @Test func looksAreAddedUntilTheFileIsBig() {
         #expect(RemindersCheckText.looks(in: "") == 0)
         #expect(RemindersCheckText.looks(in: "===== Look 1\na\n\n===== Look 2\nb\n") == 2)
@@ -88,7 +97,7 @@ struct RemindersCheckTests {
                 Range(match.range(at: 1), in: code).map { String(code[$0]) }
             })
         }
-        let axReads: Set<String> = ["CopyAttributeValue", "CopyAttributeNames", "IsAttributeSettable", "GetPid",
+        let axReads: Set<String> = ["CopyAttributeValue", "CopyAttributeNames", "CopyActionNames", "IsAttributeSettable", "GetPid",
                                     "SetMessagingTimeout", "CreateApplication", "CreateSystemWide", "GetTypeID"]
         #expect(calls(#"AXUIElement(\w+)\("#).subtracting(axReads).isEmpty, "an Accessibility call that isn't a read")
         #expect(calls(#"AXMenuNode\.(\w+)"#).subtracting(["element", "string", "childElements"]).isEmpty)

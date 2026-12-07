@@ -192,6 +192,13 @@ enum RemindersCheck {
         return settable.boolValue ? "yes" : "no"
     }
 
+    /// The element's actions through `RemindersCheckText.actions`; nil when it has none.
+    private static func actionNames(_ element: AXUIElement) -> String? {
+        var names: CFArray?
+        guard AXUIElementCopyActionNames(element, &names) == .success, let names = names as? [String], !names.isEmpty else { return nil }
+        return RemindersCheckText.actions(names)
+    }
+
     private static func attributeNames(_ element: AXUIElement) -> String {
         var names: CFArray?
         guard AXUIElementCopyAttributeNames(element, &names) == .success, let names = names as? [String] else { return "?" }
@@ -235,6 +242,7 @@ enum RemindersCheck {
             }
             parts.append("settable=\(isSettable(element, kAXValueAttribute))")
         }
+        if let actions = actionNames(element) { parts.append("actions \(actions)") }
         if let document = value(element, kAXDocumentAttribute) ?? value(element, kAXURLAttribute) {
             let text = (document as? String) ?? (document as? URL)?.absoluteString ?? ""
             parts.append("document or URL: scheme \(URL(string: text)?.scheme ?? "none"), \(text.count) characters")
@@ -406,6 +414,14 @@ enum RemindersCheckText {
     /// Reminders' undo names that carry a list's name ("Remove %@", "Move %@", "Add “%@”"):
     /// the word before the name is kept, the name is written as its length.
     static let undoNameVerbs = ["Remove", "Move", "Add"]
+
+    /// Action names: the standard ones (AXPress, AXCancel, AXShowMenu …) as they are;
+    /// anything else, such as a custom action that can carry a reminder's words, only counted.
+    static func actions(_ names: [String]) -> String {
+        let standard = names.filter { $0.range(of: #"^AX[A-Za-z]+$"#, options: .regularExpression) != nil }
+        let others = names.count - standard.count
+        return (standard + (others > 0 ? ["\(others) custom"] : [])).joined(separator: ", ")
+    }
 
     static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXStaticText", "AXComboBox", "AXSearchField"]
     static let labelRoles: Set<String> = ["AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXDisclosureTriangle", "AXImage"]

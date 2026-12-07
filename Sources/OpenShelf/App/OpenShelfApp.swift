@@ -30,7 +30,7 @@ struct OpenShelfApp: App {
             Toggle("Reminders Single Keys", isOn: $remindersSingleKeys)
                 .onChange(of: remindersSingleKeys) { RemindersKeyTap.shared.update(front: NSWorkspace.shared.frontmostApplication?.bundleIdentifier) }
             Button("Check Mail (read only)") { MailHelpers.writeCheck() }
-            Button("Check Reminders (read only)") { RemindersCheck.runLater() }
+            Button("Check Reminders (read only) — click into Reminders within 5 s") { RemindersCheck.runLater() }
             Button("Take the Tour…") { TourWindowController.present() }
             Button("Settings…") { SettingsWindowController.shared.show() }
                 .keyboardShortcut(",")
