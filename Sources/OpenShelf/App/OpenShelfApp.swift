@@ -26,6 +26,7 @@ struct OpenShelfApp: App {
             Toggle("Mail Single Keys", isOn: $mailSingleKeys)
                 .onChange(of: mailSingleKeys) { MailKeyTap.shared.update(front: NSWorkspace.shared.frontmostApplication?.bundleIdentifier) }
             Button("Check Mail (read only)") { MailHelpers.writeCheck() }
+            Button("Check Reminders (read only)") { RemindersCheck.runLater() }
             Button("Take the Tour…") { TourWindowController.present() }
             Button("Settings…") { SettingsWindowController.shared.show() }
                 .keyboardShortcut(",")
