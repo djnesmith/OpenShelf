@@ -5,7 +5,7 @@ import Foundation
 /// (MainMenu.nib; Check Reminders, 2026-12-07).
 enum RemindersKeys {
     enum Action: Equatable, Sendable {
-        case next, previous, complete, delete, dueDate, clearDueDate, undo, showKeys
+        case next, previous, complete, delete, dueDate, clearDueDate, newReminder, undo, showKeys
     }
 
     enum Outcome: Equatable, Sendable {
@@ -15,11 +15,13 @@ enum RemindersKeys {
     }
 
     /// David's set (2026-12-07): x deletes, e completes, b the Due Date prompt (never
-    /// "snooze"), ⇧B clears the due date; the rest as in Mail.
+    /// "snooze"), ⇧B clears the due date, c a new reminder (David, 2026-12-07: "like c for
+    /// compose"); the rest as in Mail.
     static let single: [Character: Action] = [
         "j": .next, "k": .previous,
         "e": .complete, "x": .delete,
         "b": .dueDate, "B": .clearDueDate,
+        "c": .newReminder,
         "u": .undo, "z": .undo,
         "?": .showKeys,
     ]
@@ -35,9 +37,12 @@ enum RemindersKeys {
     static let complete = ["Edit", "Mark as Completed"]
     static let delete = ["Edit", "Delete"]
     static let dueDateMenu = ["Edit", "Mark Due Date As"]
+    /// File › New Reminder ⌘N, on in all six looks of Check Reminders.
+    static let newReminder = ["File", "New Reminder"]
 
-    /// Edit › Mark Due Date As's items, the only due dates slice 1 sets. Typed times and a
-    /// repeat need the Info popover (slice 3).
+    /// Edit › Mark Due Date As's items: ⌘1 to ⌘4 in the Due Date prompt. A typed time is
+    /// read by Mail's snooze parser, but setting it needs a route not yet seen (the Info
+    /// popover).
     static let duePresets = ["Today", "Tomorrow", "This Weekend", "Next Week"]
     static let clearDue = "None"
 
@@ -166,9 +171,9 @@ enum RemindersKeys {
         ("j / k  or  ⌃N / ⌃P", "next / previous reminder"),
         ("e", "complete"),
         ("x", "delete (Reminders asks about repeating reminders)"),
-        ("b", "Due Date: Today, Tomorrow, This Weekend, Next Week"),
+        ("b", "Due Date: ⌘1 Today, ⌘2 Tomorrow, ⌘3 This Weekend, ⌘4 Next Week"),
         ("⇧B", "clear the due date"),
-        ("u  or  z", "undo"),
+        ("u  or  z", "undo"), ("c", "new reminder"),
         ("Esc", "select none (several selected); from the sidebar, back to the list"),
         ("?", "this list"),
     ]

@@ -46,7 +46,7 @@ final class RemindersKeyTap {
         tap = nil
         source = nil
         MailKeyHelp.reminders.close()
-        DueDatePrompt.shared.close()
+        RemindersKeyActions.dueDatePrompt.close()
     }
 
     /// A reason, logged once a minute while it stays the same: typing in a title passes
@@ -114,6 +114,9 @@ final class RemindersKeyTap {
 /// list's selection. Nothing here answers a Reminders dialog.
 @MainActor
 enum RemindersKeyActions {
+    /// b's prompt: Mail's snooze prompt titled "Due Date", with Reminders' own choices.
+    static let dueDatePrompt = SnoozePrompt(title: "Due Date", menuPresets: RemindersKeys.duePresets, closesWhenLeft: true)
+
     /// A delete is being checked: another x does nothing until it is done.
     private(set) static var deleting = false
 
@@ -249,6 +252,7 @@ enum RemindersKeyActions {
         case .delete: delete(list)
         case .dueDate: askDueDate(list)
         case .clearDueDate: press(RemindersKeys.dueDateMenu + [RemindersKeys.clearDue])
+        case .newReminder: press(RemindersKeys.newReminder)
         case .undo: undo()
         case .showKeys: break
         }
@@ -382,7 +386,14 @@ enum RemindersKeyActions {
     /// rule still holds then.
     static func askDueDate(_ list: AXUIElement) {
         guard let selected = selectedRows(list), !selected.isEmpty else { return say("Nothing selected", "Select a reminder first", image: "calendar") }
-        DueDatePrompt.shared.show { setDueDate($0) }
+        dueDatePrompt.show(onChoose: { _ in typedDueDateNotSet() }, onMenuPreset: { setDueDate($0) })
+    }
+
+    /// A typed time is understood but not set: the control that takes it hasn't been
+    /// seen yet (ROADMAP I6; needs Check Reminders with Show Info open).
+    static func typedDueDateNotSet() {
+        KeysLog.note("reminders: typed due date not set: no route yet")
+        say("Typed dates aren't set yet", "Pick ⌘1 to ⌘4", image: "calendar")
     }
 
     /// After a choice in the prompt: Reminders gets the front back, then Edit › Mark Due

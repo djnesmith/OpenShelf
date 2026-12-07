@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import Testing
@@ -28,8 +29,9 @@ struct RemindersKeysTests {
         #expect(RemindersKeys.outcome(for: "u") == .act(.undo))
         #expect(RemindersKeys.outcome(for: "z") == .act(.undo))
         #expect(RemindersKeys.outcome(for: "?") == .act(.showKeys))
-        // Not in slice 1: g prefixes, v, s, c and anything else.
-        for key: Character in ["g", "v", "s", "c", "o", "a", "X", "E", "1"] {
+        #expect(RemindersKeys.outcome(for: "c") == .act(.newReminder))
+        // Not yet: g prefixes, v, s and anything else.
+        for key: Character in ["g", "v", "s", "C", "o", "a", "X", "E", "1"] {
             #expect(RemindersKeys.outcome(for: key) == .pass)
         }
     }
@@ -137,7 +139,7 @@ struct RemindersKeysTests {
         #expect(RemindersKeys.delete == ["Edit", "Delete"])
         #expect(RemindersKeys.duePresets.map { RemindersKeys.dueDateMenu + [$0] }.allSatisfy { $0.count == 3 })
         // Every title is one Check Reminders found in Reminders 7.0's menu bar.
-        for title in RemindersKeys.complete + RemindersKeys.delete + RemindersKeys.dueDateMenu + RemindersKeys.duePresets + [RemindersKeys.clearDue] {
+        for title in RemindersKeys.complete + RemindersKeys.delete + RemindersKeys.newReminder + RemindersKeys.dueDateMenu + RemindersKeys.duePresets + [RemindersKeys.clearDue] {
             #expect(RemindersCheckText.menuTitles.contains(title), "\(title)")
         }
         #expect(RemindersCheckText.undoActions.contains(String(RemindersKeys.deleteUndoTitle.dropFirst("Undo ".count))))
@@ -147,7 +149,7 @@ struct RemindersKeysTests {
         for action: RemindersKeys.Action in [.complete, .delete, .dueDate, .clearDueDate] {
             #expect(RemindersKeys.needsSelection(action))
         }
-        for action: RemindersKeys.Action in [.next, .previous, .undo, .showKeys] {
+        for action: RemindersKeys.Action in [.next, .previous, .newReminder, .undo, .showKeys] {
             #expect(!RemindersKeys.needsSelection(action))
         }
     }
@@ -245,15 +247,41 @@ struct RemindersKeysTests {
         #expect(calls.escapes == [.clearSelection])
     }
 
-    @Test func dueDatePromptPicksRemindersOwnChoices() {
-        let prompt = DueDatePrompt()
-        var chosen: [String] = []
-        prompt.prepare { chosen.append($0) }
-        prompt.choose(1)
-        prompt.prepare { chosen.append($0) }
-        prompt.choose(9)
-        prompt.close()
-        #expect(chosen == ["Tomorrow"])
-        #expect(prompt.promptPanel?.title == "Due Date")
+    /// b opens Mail's prompt: same field and parser, titled "Due Date", ⌘1 to ⌘4 press
+    /// Reminders' own choices, and "snooze" shows nowhere.
+    @Test func dueDatePromptIsMailsPromptWithRemindersChoices() {
+        let prompt = SnoozePrompt(title: "Due Date", menuPresets: RemindersKeys.duePresets, closesWhenLeft: true)
+        prompt.calendar = SnoozeTimeTests.calendar
+        prompt.now = { SnoozeTimeTests.wednesday(10) }
+        var picked: [String] = []
+        var typed: [Date] = []
+        let panel = prompt.prepare(onChoose: { typed.append($0) }, onMenuPreset: { picked.append($0) })
+        #expect(panel.title == "Due Date")
+        #expect(panel.initialFirstResponder === prompt.promptField)
+        let buttons = (panel.contentView?.subviews ?? []).compactMap { ($0 as? NSButton)?.title }
+        #expect(buttons == ["⌘1  Today", "⌘2  Tomorrow", "⌘3  This Weekend", "⌘4  Next Week"])
+        let words = ([panel.title, prompt.promptField.placeholderString ?? "", prompt.understoodText] + buttons).joined(separator: " ")
+        #expect(!words.lowercased().contains("snooze"))
+
+        prompt.choosePreset(1)
+        #expect(picked == ["Tomorrow"])
+        prompt.prepare(onChoose: { typed.append($0) }, onMenuPreset: { picked.append($0) })
+        prompt.choosePreset(4)
+        #expect(picked == ["Tomorrow"])
+
+        prompt.promptField.stringValue = "fri 2pm"
+        prompt.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        #expect(prompt.understoodText == "→ Fri, Nov 20 at 2:00 PM")
+        #expect(prompt.control(prompt.promptField, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        #expect(typed.map { SnoozeTime.describe($0, calendar: SnoozeTimeTests.calendar) } == ["Fri, Nov 20 at 2:00 PM"])
+        #expect(picked == ["Tomorrow"])
+    }
+
+    /// Mail's prompt is unchanged: its title and six timed presets.
+    @Test func mailsPromptKeepsItsOwnPresets() {
+        let prompt = SnoozePrompt()
+        let panel = prompt.prepare { _ in }
+        #expect(panel.title == "Snooze until…")
+        #expect((panel.contentView?.subviews ?? []).compactMap { $0 as? NSButton }.count == SnoozeTime.presets.count)
     }
 }
