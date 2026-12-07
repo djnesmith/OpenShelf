@@ -349,6 +349,20 @@ struct RemindersKeysTests {
         #expect(left.isEmpty)
     }
 
+    /// The Info popover (Check Reminders look 7: "Focused element: AXPopover focused", in
+    /// the selected row): every key and Esc go to Reminders, so o then typing in Info types.
+    @Test func infoPopoverGetsEveryKey() {
+        var info = Self.inList
+        info.role = "AXPopover"
+        #expect(RemindersKeys.refusal(info, modifiers: []) == "focus is AXPopover, not the reminder list")
+        #expect(RemindersKeys.escapePlan(info, modifiers: []) == .pass)
+        let calls = Calls()
+        for key in ["x", "e", "g", "t", "*", "j", "1", "#", "\u{1b}"] {
+            #expect(!takes(Self.key(key), focus: info, calls: calls))
+        }
+        #expect(calls.actions.isEmpty && calls.escapes.isEmpty)
+    }
+
     @Test func controlNAndPAreJAndK() {
         let calls = Calls()
         #expect(takes(Self.key("\u{0E}", flags: .maskControl), focus: Self.inList, calls: calls))
