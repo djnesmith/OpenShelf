@@ -13,6 +13,9 @@ final class RemindersKeyTap {
     /// Where the tap says why, in keys.log; replaced in tests. Reasons only, never a key.
     var note: @MainActor (String) -> Void = { KeysLog.note("reminders: " + $0) }
     private var lastNote: (line: String, at: Date)?
+    /// A g or * waiting for its second key.
+    private var pending: Character?
+    private var pendingSince = Date.distantPast
 
     static var isEnabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
 
@@ -47,6 +50,8 @@ final class RemindersKeyTap {
         source = nil
         MailKeyHelp.reminders.close()
         RemindersKeyActions.dueDatePrompt.close()
+        RemindersKeyActions.listPicker.close()
+        pending = nil
     }
 
     /// A reason, logged once a minute while it stays the same: typing in a title passes
@@ -75,7 +80,9 @@ final class RemindersKeyTap {
         var modifiers: MailKeys.Modifiers = []
         let controlOnly = flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift, .maskSecondaryFn, .maskAlphaShift]) == .maskControl
         if let alias = MailKeys.controlAlias(key, controlOnly: controlOnly) {
+            // ⌃N after g is j, not g j.
             key = alias
+            pending = nil
         } else {
             if flags.contains(.maskShift) { modifiers.insert(.shift) }
             // Caps Lock counts as a modifier: it would make b into ⇧B.
@@ -91,22 +98,37 @@ final class RemindersKeyTap {
             return RemindersKeys.refusal(focus(), modifiers: modifiers) == nil
         }
         let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+        if Date().timeIntervalSince(pendingSince) > RemindersKeys.prefixTimeout { pending = nil }
         if key == RemindersKeys.escape {
+            pending = nil
             guard !isRepeat else { return false }
             let plan = RemindersKeys.escapePlan(focus(), modifiers: modifiers)
             guard plan != .pass else { return false }
             escape(plan)
             return true
         }
-        guard case .act(let action) = RemindersKeys.outcome(for: key) else { return false }
+        let outcome = RemindersKeys.outcome(for: key, pending: pending)
+        pending = nil
+        guard outcome != .pass else { return false }
         if let refusal = RemindersKeys.refusal(focus(), modifiers: modifiers) {
             passed(refusal)
             return false
         }
-        // A held key: its repeats are taken and do nothing, except j and k.
-        if isRepeat, !RemindersKeys.repeats(action) { return true }
-        perform(action)
-        return true
+        switch outcome {
+        case .pass:
+            return false
+        case .prefix(let prefix):
+            // A held g is one g.
+            guard !isRepeat else { return true }
+            pending = prefix
+            pendingSince = Date()
+            return true
+        case .act(let action):
+            // A held key: its repeats are taken and do nothing, except j and k.
+            if isRepeat, !RemindersKeys.repeats(action) { return true }
+            perform(action)
+            return true
+        }
     }
 }
 
@@ -116,6 +138,8 @@ final class RemindersKeyTap {
 enum RemindersKeyActions {
     /// b's prompt: Mail's snooze prompt titled "Due Date", with Reminders' own choices.
     static let dueDatePrompt = SnoozePrompt(title: "Due Date", menuPresets: RemindersKeys.duePresets, closesWhenLeft: true)
+    /// v, l and g l: Mail's mailbox picker, for lists.
+    static let listPicker = MailboxPicker(title: "List", placeholder: "Type part of a list name", noMatch: "No list matches", closesWhenLeft: true)
 
     /// A delete is being checked: another x does nothing until it is done.
     private(set) static var deleting = false
@@ -248,6 +272,8 @@ enum RemindersKeyActions {
         switch action {
         case .next: move(list, by: 1)
         case .previous: move(list, by: -1)
+        case .firstReminder: selectEnd(list, last: false)
+        case .lastReminder: selectEnd(list, last: true)
         case .complete: press(RemindersKeys.complete)
         case .delete: delete(list)
         case .dueDate: askDueDate(list)
@@ -255,6 +281,19 @@ enum RemindersKeyActions {
         case .newReminder: press(RemindersKeys.newReminder)
         case .undo: undo()
         case .showKeys: break
+        case .flag: pressFirst(RemindersKeys.flagToggle)
+        case .urgent: pressFirst(RemindersKeys.urgentToggle)
+        case .info: press(RemindersKeys.info)
+        case .addTag: press(RemindersKeys.addTag)
+        case .indent: press(RemindersKeys.indent)
+        case .outdent: press(RemindersKeys.outdent)
+        case .search: press(RemindersKeys.search)
+        case .priority(let name): press(RemindersKeys.priorityMenu + [name])
+        case .goTo(let name): press(RemindersKeys.goToMenu + [name])
+        case .moveToList: askList(list)
+        case .goToList: askSidebarList()
+        case .selectAll: press(RemindersKeys.selectAll)
+        case .selectNone: AXUIElementSetAttributeValue(list, kAXSelectedRowsAttribute as CFString, [] as CFArray)
         }
     }
 
@@ -265,6 +304,14 @@ enum RemindersKeyActions {
         let result = AXUIElementSetAttributeValue(list, kAXSelectedRowsAttribute as CFString, [rows[target]] as CFArray)
         AXUIElementPerformAction(rows[target], "AXScrollToVisible" as CFString)
         KeysLog.note("reminders: \(step > 0 ? "j" : "k"): row \(target + 1) of \(rows.count), \(result == .success ? "selected" : "AXError \(result.rawValue)")")
+    }
+
+    /// g g and G: the first or last reminder.
+    static func selectEnd(_ list: AXUIElement, last: Bool) {
+        guard let rows = rows(list),
+              let target = RemindersKeys.targetRow(current: nil, step: last ? -1 : 1, count: rows.count, isReminder: { isReminderRow(rows[$0]) }) else { return }
+        AXUIElementSetAttributeValue(list, kAXSelectedRowsAttribute as CFString, [rows[target]] as CFArray)
+        AXUIElementPerformAction(rows[target], "AXScrollToVisible" as CFString)
     }
 
     static func escape(_ plan: RemindersKeys.EscapePlan) {
@@ -283,13 +330,18 @@ enum RemindersKeyActions {
 
     /// The reminders outline anywhere in `window` (the sidebar's outline is skipped).
     static func reminderList(in element: AXUIElement, depth: Int) -> AXUIElement? {
+        outline(.reminders, in: element, depth: depth)
+    }
+
+    /// The outline of `kind` anywhere in `element`.
+    static func outline(_ kind: OutlineKind, in element: AXUIElement, depth: Int) -> AXUIElement? {
         guard depth < 8 else { return nil }
         for child in AXMenuNode.childElements(element) {
             if AXMenuNode.string(child, kAXRoleAttribute) == "AXOutline" {
-                if outlineKind(child) == .reminders { return child }
+                if outlineKind(child) == kind { return child }
                 continue
             }
-            if let found = reminderList(in: child, depth: depth + 1) { return found }
+            if let found = outline(kind, in: child, depth: depth + 1) { return found }
         }
         return nil
     }
@@ -321,6 +373,15 @@ enum RemindersKeyActions {
         }
         KeysLog.note("reminders: menu \(name): pressed")
         return true
+    }
+
+    /// Presses the first of `paths` that Reminders' menu has (a toggle shows one title or
+    /// the other).
+    @discardableResult
+    static func pressFirst(_ paths: [[String]]) -> Bool {
+        guard let bar = menuBar() else { return notPressed(paths[0].joined(separator: " › "), "Reminders' menus can't be read") != nil }
+        let path = paths.first { MailMenu.find($0, in: bar) != nil } ?? paths[0]
+        return press(path)
     }
 
     private static func notPressed(_ name: String, _ reason: String) -> MenuNode? {
@@ -413,6 +474,73 @@ enum RemindersKeyActions {
             try? await Task.sleep(for: .milliseconds(300))
             if !dialogUp(app: app, window: window) { say("Due Date: \(title)", image: "calendar") }
         }
+    }
+
+    /// Opens the list picker on `names`; the chosen name comes back after Reminders has the
+    /// front again.
+    static func pickList(_ names: [String], then act: @escaping (String) -> Void) {
+        let rows = names.map(RemindersKeys.pickerRow)
+        listPicker.show(mailboxes: rows, recent: []) { chosen in
+            guard let index = rows.firstIndex(of: chosen) else { return }
+            RemindersApp.running?.activate()
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(250))
+                act(names[index])
+            }
+        }
+    }
+
+    /// v and l: a picker of Edit › List's lists; the chosen one is pressed only if the rule
+    /// still holds and a reminder is still selected. List names are never logged.
+    static func askList(_ list: AXUIElement) {
+        guard let bar = menuBar(), let menu = MailMenu.find(RemindersKeys.listMenu, in: bar), menu.isEnabled else {
+            return say("Can't move", "Edit › List is off here", image: "list.bullet")
+        }
+        let names = RemindersKeys.listNames(menu.children.filter(\.isEnabled).map(\.title))
+        guard !names.isEmpty else { return say("Can't move", "Edit › List has no lists", image: "list.bullet") }
+        pickList(names) { name in
+            guard let list = listIfStillAllowed(), let selected = selectedRows(list), !selected.isEmpty else {
+                return say("Not moved", "Select a reminder first", image: "list.bullet")
+            }
+            press(RemindersKeys.listMenu + [name])
+        }
+    }
+
+    /// g l: a picker of the sidebar's lists; the chosen row is selected in the sidebar.
+    static func askSidebarList() {
+        guard let shown = sidebarRows() else {
+            return say("Can't go to a list", "Reminders' sidebar can't be read", image: "list.bullet")
+        }
+        let names = RemindersKeys.listNames(shown.rows.compactMap(sidebarName))
+        guard !names.isEmpty else { return say("Can't go to a list", "The sidebar shows no lists", image: "list.bullet") }
+        pickList(names) { name in
+            guard let (sidebar, rows) = sidebarRows(), let row = rows.first(where: { sidebarName($0) == name }) else {
+                return say("Didn't go to the list", "It's no longer in the sidebar", image: "list.bullet")
+            }
+            let result = AXUIElementSetAttributeValue(sidebar, kAXSelectedRowsAttribute as CFString, [row] as CFArray)
+            AXUIElementPerformAction(row, "AXScrollToVisible" as CFString)
+            KeysLog.note("reminders: g l: sidebar row \(result == .success ? "selected" : "AXError \(result.rawValue)")")
+        }
+    }
+
+    /// The sidebar's outline in Reminders' front window, and its rows.
+    static func sidebarRows() -> (sidebar: AXUIElement, rows: [AXUIElement])? {
+        guard let app = app(), let window = AXMenuNode.element(app, kAXFocusedWindowAttribute),
+              let sidebar = outline(.sidebar, in: window, depth: 0), let rows = rows(sidebar) else { return nil }
+        return (sidebar, rows)
+    }
+
+    /// A sidebar row's list name: the text field in its TTRMAccountsListsTableCellView
+    /// (Check Reminders look 1); nil for any other row.
+    static func sidebarName(_ row: AXUIElement) -> String? {
+        guard cellIdentifier(row)?.hasPrefix("TTRMAccountsLists") == true else { return nil }
+        func field(_ node: AXUIElement, depth: Int) -> String? {
+            if AXMenuNode.string(node, kAXRoleAttribute) == kAXTextFieldRole { return AXMenuNode.string(node, kAXValueAttribute) }
+            guard depth < 3 else { return nil }
+            for child in AXMenuNode.childElements(node) { if let found = field(child, depth: depth + 1) { return found } }
+            return nil
+        }
+        return field(row, depth: 0)
     }
 
     /// u and z: Edit's first item that is "Undo" or starts with "Undo ", when it is on.

@@ -363,15 +363,18 @@ enum RemindersCheckText {
     ]
 
     /// Reminders 7.0's menu bar titles: those in its MainMenu.nib, and the ones it swaps in
-    /// by state (Hide Sidebar, Mark as Incomplete). A run-time item (a list under View › Go To
+    /// by state (Hide Sidebar, Mark as Incomplete), with RemindersUICore's run-time titles
+    /// the Reminders keys press (Show Reminder Info, Remove Urgent Alarm, Assigned to Me). A
+    /// run-time item (a list under View › Go To
     /// or Edit › List, a window) is not here, so it goes through `safeName`.
     static let menuTitles: Set<String> = [
         "Reminders", "About Reminders", "Settings…", "Services", "Hide Reminders", "Hide Others", "Show All", "Quit Reminders",
         "File", "New Reminder", "New List", "New Group", "New Section", "New Section with Selection", "Edit Sections…",
         "Move to Section", "Auto-Categorize", "Pin List", "Unpin List", "Share List", "Manage Shared List", "Convert to Smart List",
-        "Create Smart List", "View Templates", "Save as Template…", "Show Info", "Close", "Print…",
+        "Create Smart List", "View Templates", "Save as Template…", "Show Info", "Show Reminder Info", "Close", "Print…",
         "Edit", "Undo", "Redo", "Cut", "Copy", "Paste", "Delete", "Select All", "Mark as Completed", "Mark as Incomplete", "Mark Due Date As",
         "None", "Today", "Tomorrow", "This Weekend", "Next Week", "Mark All Overdue to Today", "Mark as Urgent",
+        "Remove Urgent Alarm", "Remove Urgent Alarms",
         "Indent Reminder", "Outdent Reminder", "Assign", "Flag", "Unflag", "Priority", "Low", "Medium", "High", "List", "Tags",
         "Add Tag…", "Search", "Font", "Bold", "Italic", "Underline", "Bullets and Numbering", "Bulleted List", "Dashed List",
         "Numbered List", "Spelling and Grammar", "Show Spelling and Grammar", "Check Document Now", "Check Spelling While Typing",
@@ -379,7 +382,7 @@ enum RemindersCheckText {
         "Smart Quotes", "Smart Dashes", "Smart Links", "Data Detectors", "Text Replacement", "Transformations", "Make Upper Case",
         "Make Lower Case", "Capitalize", "Speech", "Start Speaking", "Stop Speaking",
         "View", "as List", "as Columns", "Sort By", "Go To", "Show Smart List", "Scheduled", "All", "Flagged", "Assigned",
-        "Completed", "Urgent", "Group by Time", "Show Completed", "Hide Completed", "Show All Subtasks", "Hide All Subtasks",
+        "Completed", "Urgent", "Assigned to Me", "Group by Time", "Show Completed", "Hide Completed", "Show All Subtasks", "Hide All Subtasks",
         "Show Sidebar", "Hide Sidebar", "Enter Full Screen", "Exit Full Screen",
         "Window", "Minimize", "Zoom", "Bring All to Front", "Help", "Reminders Help", "Using Tags", "Creating Smart Lists",
     ]

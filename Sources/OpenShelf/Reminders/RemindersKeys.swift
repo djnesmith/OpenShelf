@@ -1,16 +1,29 @@
 import Foundation
 
-/// Single keys for Reminders (ROADMAP I6, slice 1), as pure rules: which key does what, and
-/// when a key must go to Reminders untouched. The menu titles are Reminders 7.0's own
+/// Single keys for Reminders (ROADMAP I6), as pure rules: which key does what, the `g` and
+/// `*` prefixes, and when a key must go to Reminders untouched. The menu titles are Reminders 7.0's own
 /// (MainMenu.nib; Check Reminders, 2026-12-07).
 enum RemindersKeys {
     enum Action: Equatable, Sendable {
-        case next, previous, complete, delete, dueDate, clearDueDate, newReminder, undo, showKeys
+        case next, previous, firstReminder, lastReminder
+        case complete, delete, dueDate, clearDueDate, newReminder, undo, showKeys
+        case flag, urgent, info, addTag, indent, outdent, search
+        /// Edit › Priority › this item.
+        case priority(String)
+        /// v and l: a picker of Edit › List's lists.
+        case moveToList
+        /// g l: a picker of the sidebar's lists.
+        case goToList
+        /// View › Go To › this item.
+        case goTo(String)
+        case selectAll, selectNone
     }
 
     enum Outcome: Equatable, Sendable {
         /// Not ours: the key goes to Reminders.
         case pass
+        /// g or *: waits for the next key.
+        case prefix(Character)
         case act(Action)
     }
 
@@ -24,12 +37,38 @@ enum RemindersKeys {
         "c": .newReminder,
         "u": .undo, "z": .undo,
         "?": .showKeys,
+        // The rest of Mail's keys, and David's extras (2026-12-07): ! urgent, 0-3 priority,
+        // # tag, > and < indent and outdent.
+        "G": .lastReminder,
+        "s": .flag, "!": .urgent, "o": .info, "/": .search,
+        "v": .moveToList, "l": .moveToList,
+        "0": .priority("None"), "1": .priority("Low"), "2": .priority("Medium"), "3": .priority("High"),
+        "#": .addTag, ">": .indent, "<": .outdent,
     ]
+
+    /// After g: View › Go To's items (Check Reminders, all six looks: Today ⌘1 … Assigned
+    /// to Me ⌘7), g l a list by name, g g the first reminder.
+    static let afterG: [Character: Action] = [
+        "t": .goTo("Today"), "s": .goTo("Scheduled"), "a": .goTo("All"), "f": .goTo("Flagged"),
+        "u": .goTo("Urgent"), "c": .goTo("Completed"), "A": .goTo("Assigned to Me"),
+        "l": .goToList, "g": .firstReminder,
+    ]
+
+    static let afterStar: [Character: Action] = ["a": .selectAll, "n": .selectNone]
+
+    /// How long a prefix waits for its second key, as in Mail.
+    static let prefixTimeout: TimeInterval = MailKeys.prefixTimeout
 
     static let escape: Character = "\u{1b}"
 
-    static func outcome(for key: Character) -> Outcome {
-        single[key].map(Outcome.act) ?? .pass
+    static func outcome(for key: Character, pending: Character? = nil) -> Outcome {
+        switch pending {
+        case "g": return afterG[key].map(Outcome.act) ?? .pass
+        case "*": return afterStar[key].map(Outcome.act) ?? .pass
+        default: break
+        }
+        if key == "g" || key == "*" { return .prefix(key) }
+        return single[key].map(Outcome.act) ?? .pass
     }
 
     // MARK: Menu items
@@ -39,6 +78,22 @@ enum RemindersKeys {
     static let dueDateMenu = ["Edit", "Mark Due Date As"]
     /// File › New Reminder ⌘N, on in all six looks of Check Reminders.
     static let newReminder = ["File", "New Reminder"]
+    static let goToMenu = ["View", "Go To"]
+    static let priorityMenu = ["Edit", "Priority"]
+    static let listMenu = ["Edit", "List"]
+    static let addTag = ["Edit", "Tags", "Add Tag…"]
+    static let indent = ["Edit", "Indent Reminder"]
+    static let outdent = ["Edit", "Outdent Reminder"]
+    static let search = ["Edit", "Search"]
+    static let selectAll = ["Edit", "Select All"]
+    /// File's ⌘I item: 18 characters and on with a reminder selected (looks 1, 2, 5, 6);
+    /// RemindersUICore's only 18-character "Show … Info" for a reminder.
+    static let info = ["File", "Show Reminder Info"]
+    /// Toggles: each item's other title once it is set (RemindersUICore Localizable.strings
+    /// "Unflag", "Remove Urgent Alarm", "Remove Urgent Alarms"). The first one there is
+    /// pressed.
+    static let flagToggle = [["Edit", "Flag"], ["Edit", "Unflag"]]
+    static let urgentToggle = [["Edit", "Mark as Urgent"], ["Edit", "Remove Urgent Alarm"], ["Edit", "Remove Urgent Alarms"]]
 
     /// Edit › Mark Due Date As's items: ⌘1 to ⌘4 in the Due Date prompt. A typed time is
     /// read by Mail's snooze parser, but setting it needs a route not yet seen (the Info
@@ -92,7 +147,10 @@ enum RemindersKeys {
     /// menu items off or hides them (Check Reminders look 4), so the key says "Nothing
     /// selected" instead of naming a missing item.
     static func needsSelection(_ action: Action) -> Bool {
-        [.complete, .delete, .dueDate, .clearDueDate].contains(action)
+        switch action {
+        case .complete, .delete, .dueDate, .clearDueDate, .flag, .urgent, .info, .addTag, .indent, .outdent, .priority, .moveToList: true
+        default: false
+        }
     }
 
     /// A held key repeats: only j and k repeat; any other key's repeats do nothing, so a
@@ -111,6 +169,21 @@ enum RemindersKeys {
               !focus.isEditable, focus.role == "AXOutline" else { return .pass }
         if focus.isReminderList { return focus.selectedCount > 1 ? .clearSelection : .pass }
         return focus.isSidebar ? .focusList : .pass
+    }
+
+    // MARK: v, l and g l
+
+    /// The lists a picker offers, from menu item or sidebar titles: no blanks, each once, in
+    /// Reminders' order.
+    static func listNames(_ titles: [String]) -> [String] {
+        var seen: Set<String> = []
+        return titles.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty && seen.insert($0).inserted }
+    }
+
+    /// A list as the picker's row: the name is the whole path, its slashes escaped, so a
+    /// list called "Home/Work" stays one name.
+    static func pickerRow(_ name: String) -> MailFiling.Mailbox {
+        MailFiling.Mailbox(account: "", path: name.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "/", with: "\\/"))
     }
 
     // MARK: j and k
@@ -168,12 +241,18 @@ enum RemindersKeys {
     }
 
     static let help: [(String, String)] = [
-        ("j / k  or  ⌃N / ⌃P", "next / previous reminder"),
+        ("j / k  or  ⌃N / ⌃P", "next / previous reminder"), ("g g  /  G", "first / last reminder"),
+        ("g t  g s  g a  g f", "Today, Scheduled, All, Flagged"),
+        ("g u  g c  g A", "Urgent, Completed, Assigned to Me"), ("g l", "go to a list"),
         ("e", "complete"),
         ("x", "delete (Reminders asks about repeating reminders)"),
         ("b", "Due Date: ⌘1 Today, ⌘2 Tomorrow, ⌘3 This Weekend, ⌘4 Next Week"),
         ("⇧B", "clear the due date"),
-        ("u  or  z", "undo"), ("c", "new reminder"),
+        ("s", "flag / unflag"), ("!", "urgent / not urgent"), ("0 1 2 3", "priority none, low, medium, high"),
+        ("#", "add a tag"), ("> / <", "indent / outdent"),
+        ("v  or  l", "move to a list"), ("o", "info"), ("/", "search"), ("c", "new reminder"),
+        ("u  or  z", "undo"),
+        ("* a", "select all"), ("* n", "select none"),
         ("Esc", "select none (several selected); from the sidebar, back to the list"),
         ("?", "this list"),
     ]

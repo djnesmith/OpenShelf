@@ -1,10 +1,25 @@
 import AppKit
 
 /// The quick-filing picker: a field, the best matches below it, ↑ ↓ (or ⌃N ⌃P) to choose,
-/// Return to move, Esc to close.
+/// Return to move, Esc to close. Reminders' list picker is the same picker with its own
+/// words.
 @MainActor
-final class MailboxPicker: NSObject, NSTextFieldDelegate {
+final class MailboxPicker: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     static let shared = MailboxPicker()
+
+    private let title: String
+    private let placeholder: String
+    private let noMatch: String
+    /// Closes when another window takes the keyboard: a choice made later could land on
+    /// another selection.
+    private let closesWhenLeft: Bool
+
+    init(title: String = "Move to…", placeholder: String = "Type part of a mailbox name", noMatch: String = "No mailbox matches", closesWhenLeft: Bool = false) {
+        self.title = title
+        self.placeholder = placeholder
+        self.noMatch = noMatch
+        self.closesWhenLeft = closesWhenLeft
+    }
 
     private var panel: NSPanel?
     private let field = NSTextField()
@@ -57,11 +72,12 @@ final class MailboxPicker: NSObject, NSTextFieldDelegate {
     private func makePanel() -> NSPanel {
         let panel = KeyPanel(contentRect: NSRect(x: 0, y: 0, width: 380, height: 300), styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.onStep = { [weak self] in self?.move(by: $0) }
-        panel.title = "Move to…"
+        panel.title = title
+        panel.delegate = self
         panel.level = .floating
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
-        field.placeholderString = "Type part of a mailbox name"
+        field.placeholderString = placeholder
         field.delegate = self
         list.orientation = .vertical
         list.alignment = .leading
@@ -86,7 +102,7 @@ final class MailboxPicker: NSObject, NSTextFieldDelegate {
             row.textColor = index == highlighted ? .labelColor : .secondaryLabelColor
             list.addArrangedSubview(row)
         }
-        if matches.isEmpty { list.addArrangedSubview(NSTextField(labelWithString: loading ? "Listing mailboxes…" : "No mailbox matches")) }
+        if matches.isEmpty { list.addArrangedSubview(NSTextField(labelWithString: loading ? "Listing mailboxes…" : noMatch)) }
     }
 
     func controlTextDidChange(_ notification: Notification) {
@@ -123,6 +139,10 @@ final class MailboxPicker: NSObject, NSTextFieldDelegate {
     func close() {
         onChoose = nil
         panel?.orderOut(nil)
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        if closesWhenLeft { close() }
     }
 
     /// ⌃N down, ⌃P up; nil for any other key. Read from the key itself, not from the

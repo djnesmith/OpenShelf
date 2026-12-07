@@ -30,8 +30,18 @@ struct RemindersKeysTests {
         #expect(RemindersKeys.outcome(for: "z") == .act(.undo))
         #expect(RemindersKeys.outcome(for: "?") == .act(.showKeys))
         #expect(RemindersKeys.outcome(for: "c") == .act(.newReminder))
-        // Not yet: g prefixes, v, s and anything else.
-        for key: Character in ["g", "v", "s", "C", "o", "a", "X", "E", "1"] {
+        #expect(RemindersKeys.outcome(for: "s") == .act(.flag))
+        #expect(RemindersKeys.outcome(for: "!") == .act(.urgent))
+        #expect(RemindersKeys.outcome(for: "o") == .act(.info))
+        #expect(RemindersKeys.outcome(for: "/") == .act(.search))
+        #expect(RemindersKeys.outcome(for: "v") == .act(.moveToList))
+        #expect(RemindersKeys.outcome(for: "l") == .act(.moveToList))
+        #expect(RemindersKeys.outcome(for: "G") == .act(.lastReminder))
+        #expect(RemindersKeys.outcome(for: "#") == .act(.addTag))
+        #expect(RemindersKeys.outcome(for: ">") == .act(.indent))
+        #expect(RemindersKeys.outcome(for: "<") == .act(.outdent))
+        #expect(["0", "1", "2", "3"].map { RemindersKeys.outcome(for: $0) } == ["None", "Low", "Medium", "High"].map { .act(.priority($0)) })
+        for key: Character in ["C", "4", "9", "w", "q", "a", "X", "E", "t"] {
             #expect(RemindersKeys.outcome(for: key) == .pass)
         }
     }
@@ -139,17 +149,29 @@ struct RemindersKeysTests {
         #expect(RemindersKeys.delete == ["Edit", "Delete"])
         #expect(RemindersKeys.duePresets.map { RemindersKeys.dueDateMenu + [$0] }.allSatisfy { $0.count == 3 })
         // Every title is one Check Reminders found in Reminders 7.0's menu bar.
-        for title in RemindersKeys.complete + RemindersKeys.delete + RemindersKeys.newReminder + RemindersKeys.dueDateMenu + RemindersKeys.duePresets + [RemindersKeys.clearDue] {
+        let paths = [RemindersKeys.complete, RemindersKeys.delete, RemindersKeys.newReminder, RemindersKeys.dueDateMenu, RemindersKeys.duePresets,
+                     [RemindersKeys.clearDue], RemindersKeys.goToMenu, RemindersKeys.priorityMenu, RemindersKeys.listMenu, RemindersKeys.addTag,
+                     RemindersKeys.indent, RemindersKeys.outdent, RemindersKeys.search, RemindersKeys.selectAll, RemindersKeys.info]
+            + RemindersKeys.flagToggle + RemindersKeys.urgentToggle
+        let named = (Array(RemindersKeys.afterG.values) + Array(RemindersKeys.single.values)).compactMap { action -> String? in
+            switch action {
+            case .goTo(let name), .priority(let name): name
+            default: nil
+            }
+        }
+        for title in paths.flatMap { $0 } + named {
             #expect(RemindersCheckText.menuTitles.contains(title), "\(title)")
         }
         #expect(RemindersCheckText.undoActions.contains(String(RemindersKeys.deleteUndoTitle.dropFirst("Undo ".count))))
     }
 
     @Test func actionsOnTheSelectionNeedOne() {
-        for action: RemindersKeys.Action in [.complete, .delete, .dueDate, .clearDueDate] {
+        for action: RemindersKeys.Action in [.complete, .delete, .dueDate, .clearDueDate, .flag, .urgent, .info, .addTag, .indent, .outdent,
+                                             .priority("Low"), .moveToList] {
             #expect(RemindersKeys.needsSelection(action))
         }
-        for action: RemindersKeys.Action in [.next, .previous, .newReminder, .undo, .showKeys] {
+        for action: RemindersKeys.Action in [.next, .previous, .firstReminder, .lastReminder, .newReminder, .undo, .showKeys, .search,
+                                             .goTo("Today"), .goToList, .selectAll, .selectNone] {
             #expect(!RemindersKeys.needsSelection(action))
         }
     }
@@ -159,6 +181,32 @@ struct RemindersKeysTests {
         #expect(text.contains("Due Date"))
         #expect(!text.lowercased().contains("snooze"))
         for (key, _) in RemindersKeys.help { #expect(text.contains(key)) }
+    }
+
+    @Test func gAndStarWaitForTheNextKey() {
+        #expect(RemindersKeys.outcome(for: "g") == .prefix("g"))
+        #expect(RemindersKeys.outcome(for: "*") == .prefix("*"))
+        let afterG: [Character: RemindersKeys.Action] = [
+            "t": .goTo("Today"), "s": .goTo("Scheduled"), "a": .goTo("All"), "f": .goTo("Flagged"), "u": .goTo("Urgent"),
+            "c": .goTo("Completed"), "A": .goTo("Assigned to Me"), "l": .goToList, "g": .firstReminder,
+        ]
+        for (key, action) in afterG { #expect(RemindersKeys.outcome(for: key, pending: "g") == .act(action)) }
+        #expect(RemindersKeys.outcome(for: "x", pending: "g") == .pass)
+        #expect(RemindersKeys.outcome(for: "a", pending: "*") == .act(.selectAll))
+        #expect(RemindersKeys.outcome(for: "n", pending: "*") == .act(.selectNone))
+        #expect(RemindersKeys.outcome(for: "x", pending: "*") == .pass)
+    }
+
+    @Test func listPickerRowsKeepWholeNames() {
+        #expect(RemindersKeys.listNames(["", "Groceries", "Work", " ", "Groceries", "Home/Work"]) == ["Groceries", "Work", "Home/Work"])
+        #expect(RemindersKeys.pickerRow("Home/Work").chain == ["Home/Work"])
+        #expect(RemindersKeys.pickerRow("a\\b").chain == ["a\\b"])
+        let picker = MailboxPicker(title: "List", placeholder: "Type part of a list name", noMatch: "No list matches", closesWhenLeft: true)
+        let panel = picker.prepare(mailboxes: ["Work", "Home/Work"].map(RemindersKeys.pickerRow), recent: []) { _ in }
+        #expect(panel.title == "List")
+        #expect(picker.rowTexts.map { $0.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "▸ ", with: "") } == ["Home/Work", "Work"])
+        #expect(picker.pickerField.placeholderString == "Type part of a list name")
+        #expect(MailboxPicker().prepare(mailboxes: [], recent: []) { _ in }.title == "Move to…")
     }
 
     // MARK: The tap's answer, with fake focus
@@ -188,6 +236,39 @@ struct RemindersKeysTests {
         // Caps Lock: b would be ⇧B; it passes.
         #expect(!takes(Self.key("B", flags: .maskAlphaShift), focus: Self.inList, calls: calls))
         #expect(calls.actions == [.delete, .clearDueDate])
+    }
+
+    /// g then t is one action; a g while typing is typed; g then a key that isn't a g key
+    /// goes to Reminders.
+    @Test func prefixesInTheTap() {
+        let tap = RemindersKeyTap()
+        let calls = Calls()
+        var focus: RemindersKeys.Focus? = Self.inList
+        func takes(_ event: CGEvent) -> Bool {
+            tap.takes(type: .keyDown, event: event, ownPanelHasKeyboard: false, helpIsOpen: false, closeHelp: {},
+                      focus: { focus }, perform: { calls.actions.append($0) }, escape: { calls.escapes.append($0) })
+        }
+        #expect(takes(Self.key("g")))
+        #expect(takes(Self.key("t")))
+        #expect(takes(Self.key("*")))
+        #expect(takes(Self.key("n")))
+        #expect(takes(Self.key("g")))
+        #expect(takes(Self.key("A", flags: .maskShift)))
+        // g then x: x goes to Reminders and nothing is done.
+        #expect(takes(Self.key("g")))
+        #expect(!takes(Self.key("x")))
+        // Esc drops a waiting g: the t after it isn't g t.
+        #expect(takes(Self.key("g")))
+        #expect(!takes(Self.key("\u{1b}")))
+        #expect(!takes(Self.key("t")))
+        // ⌃N after g is j.
+        #expect(takes(Self.key("g")))
+        #expect(takes(Self.key("\u{0E}", flags: .maskControl)))
+        // Typing: g is typed, and so is the t after it.
+        focus?.role = "AXTextField"
+        #expect(!takes(Self.key("g")))
+        #expect(!takes(Self.key("t")))
+        #expect(calls.actions == [.goTo("Today"), .selectNone, .goTo("Assigned to Me"), .next])
     }
 
     @Test func controlNAndPAreJAndK() {
