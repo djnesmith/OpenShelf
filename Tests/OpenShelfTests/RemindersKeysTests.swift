@@ -469,8 +469,19 @@ struct RemindersKeysTests {
         #expect(outcome(Run(writes: 1, outOfTime: true)) == .halfDone("Out of time", undone: false))
         #expect(outcome(Run(writes: 1, noTimeField: true, undone: 1)) == .halfDone("Reminders' time field didn't show", undone: true))
         // A reminder that left the list shown (a Today list) can't be read back: undone, and said why.
-        #expect(outcome(Run(writes: 2, noTimeField: false, leftList: true, undone: 2))
+        #expect(outcome(Run(writes: 2, noTimeField: false, leftList: true, setsTime: true, undone: 2))
                 == .halfDone("The reminder left this list, so its date couldn't be checked", undone: true))
+        // "Due Date changes should work in any list": left the list, every write landed,
+        // and Undo names ours: set, and said where it went.
+        #expect(outcome(Run(writes: 2, leftList: true, ourUndo: true, setsTime: true)) == .set("Fri · moved out of this list", focusBack: true))
+        #expect(outcome(Run(writes: 1, leftList: true, ourUndo: true)) == .set("Fri · moved out of this list", focusBack: true))
+        // The time typed didn't go in: not set, whatever list.
+        #expect(!RemindersKeys.movedOut(Run(writes: 1, leftList: true, ourUndo: true, setsTime: true)))
+        // Undo doesn't name ours (late, or an earlier change of David's): not called set.
+        #expect(!RemindersKeys.movedOut(Run(writes: 1, leftList: true, ourUndo: false)))
+        #expect(!RemindersKeys.movedOut(Run(writes: 1, leftList: true, ourUndo: true, undoAmbiguous: true)))
+        // Still in the list: only the row decides.
+        #expect(!RemindersKeys.movedOut(Run(writes: 1, leftList: false, ourUndo: true)))
     }
 
     @Test func dueLineShapeHoldsNoValue() {

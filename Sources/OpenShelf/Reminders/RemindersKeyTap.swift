@@ -508,7 +508,7 @@ enum RemindersKeyActions {
         let window = AXMenuNode.element(app, kAXFocusedWindowAttribute)
         let undoBefore = undoTitle()
         step("Undo before: \(undoBefore.map(RemindersCheckText.menuTitle) ?? "unread")")
-        var run = RemindersKeys.TypedDueDateRun(undoAmbiguous: undoBefore.map(RemindersKeys.dueDateUndoTitles.contains) == true)
+        var run = RemindersKeys.TypedDueDateRun(setsTime: setsTime, undoAmbiguous: undoBefore.map(RemindersKeys.dueDateUndoTitles.contains) == true)
 
         // The cursor goes into the title: from here until the list has the keyboard back,
         // David's typing would go there.
@@ -577,19 +577,23 @@ enum RemindersKeyActions {
         // every 100 ms for up to `typedDueDateReadBack`, found again by its title (in memory
         // only) each time.
         let readUntil = clock.now + RemindersKeys.typedDueDateReadBack
-        var matches: [AXUIElement] = []
+        var matches: [AXUIElement]?
         var line: String?
+        var undoNow: String?
         repeat {
             try? await Task.sleep(for: .milliseconds(100))
-            matches = (rows(list) ?? []).filter { titleField(in: $0).flatMap { AXMenuNode.string($0, kAXValueAttribute) } == titleAtOpen }
-            line = matches.count == 1 ? dueLine(in: matches[0]) : nil
+            matches = rows(list).map { $0.filter { titleField(in: $0).flatMap { AXMenuNode.string($0, kAXValueAttribute) } == titleAtOpen } }
+            line = matches?.count == 1 ? dueLine(in: matches![0]) : nil
             run.landed = RemindersKeys.rowShowsDue(line, date: date, setsTime: setsTime, now: .now, calendar: .current)
+            undoNow = undoTitle()
+            run.leftList = matches?.isEmpty == true
+            run.ourUndo = RemindersKeys.undoCount(writes: run.writes, undoBefore: undoBefore, undoNow: undoNow) > 0
+            // Left the list and Undo names ours: nothing more will show.
+            if RemindersKeys.movedOut(run) { break }
         } while !run.landed && clock.now < readUntil
-        run.leftList = matches.isEmpty
-        let undoNow = undoTitle()
-        step("rows with that title: \(matches.count)\(matches.count == 1 ? ", " + cellShape(matches[0]) : "")")
+        step("rows with that title: \(matches.map { "\($0.count)" } ?? "unread")\(matches?.count == 1 ? ", " + cellShape(matches![0]) : "")")
         step("row shows \(run.landed ? "the date asked" : "another date or none") (due line \(line.map { "shaped \"\(RemindersKeys.dueLineShape($0))\"" } ?? "none")); Undo now: \(undoNow.map(RemindersCheckText.menuTitle) ?? "unread")")
-        if !run.landed {
+        if !run.landed, !RemindersKeys.movedOut(run) {
             var allowed = RemindersKeys.undoCount(writes: run.writes, undoBefore: undoBefore, undoNow: undoNow)
             while allowed > 0, let undo = undoTitle(), RemindersKeys.dueDateUndoTitles.contains(undo), press(["Edit", undo]) {
                 run.undone += 1

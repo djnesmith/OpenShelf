@@ -340,11 +340,21 @@ enum RemindersKeys {
         /// After the write, no row in the list has the reminder's title: it left the list
         /// shown (a Today list and a date that isn't today), so its due line can't be read.
         var leftList = false
+        /// After the write, Edit › Undo names a due date or time change, and didn't before.
+        var ourUndo = false
+        /// A time was typed: both Date and Time must be written.
+        var setsTime = false
         var landed = false
         var focusBack = true
         var undone = 0
         /// Undo already named a due date change before OpenShelf wrote.
         var undoAmbiguous = false
+    }
+
+    /// Set, in a list it no longer belongs to: no row has its title now, every write
+    /// landed, and Undo names our change.
+    static func movedOut(_ run: TypedDueDateRun) -> Bool {
+        run.leftList && run.ourUndo && !run.undoAmbiguous && run.writes == (run.setsTime ? 2 : 1)
     }
 
     static func typedDueDateOutcome(_ run: TypedDueDateRun, when: String) -> TypedDueDateResult {
@@ -353,6 +363,12 @@ enum RemindersKeys {
         if !run.dateBarShown { return .notSet("Reminders' date bar didn't show" + cursor) }
         if run.writes == 0 { return .notSet((run.outOfTime ? "Out of time" : "Reminders didn't take the date") + cursor) }
         if run.landed { return .set(when, focusBack: run.focusBack) }
+        // David (2026-12-07): "Due Date changes should work in any list". A reminder that
+        // left the list shown can't be read back; every write landed and Undo names ours,
+        // so it is set, and the toast says where it went.
+        if movedOut(run) {
+            return .set(when + " · moved out of this list", focusBack: run.focusBack)
+        }
         let what = run.leftList ? "The reminder left this list, so its date couldn't be checked"
             : run.noTimeField ? "Reminders' time field didn't show"
             : run.outOfTime ? "Out of time" : "Reminders didn't show the date typed"
