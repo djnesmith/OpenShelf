@@ -1056,13 +1056,46 @@ struct MailKeysTests {
         #expect(MailKeys.helpText.contains("g l  g r"))
     }
 
+    /// ⇧N presses Mailbox › Get All New Mail (Mail 16, Localizable.loctable
+    /// "GetAllNewMailMenuItemTitle"). It needs no selected message: it is taken anywhere in
+    /// the main viewer (the window itself after g i), never in a field, while writing, or in
+    /// a message window. Lowercase n still goes to Mail.
+    @Test func shiftNGetsAllNewMail() {
+        #expect(MailKeys.outcome(for: "N", pending: nil) == .act(.menu("Mailbox", "Get All New Mail")))
+        #expect(MailKeys.outcome(for: "n", pending: nil) == .pass)
+        #expect(MailKeys.outcome(for: "N", pending: "g") == .pass)
+        #expect(MailKeys.outcome(for: "N", pending: "*") == .pass)
+        let action = MailKeys.Action.menu("Mailbox", "Get All New Mail")
+        #expect(!MailKeys.actsOnOneMessage(action))
+        func may(_ role: String?, editable: Bool = false, send: Bool = false, _ modifiers: MailKeys.Modifiers = .shift,
+                 viewer: Bool = true, window: Bool = false) -> Bool {
+            MailKeys.mayTake(focusedRole: role, isEditable: editable, sendEnabled: send, modifiers: modifiers,
+                             inMessageViewer: viewer, inMessageWindow: window, action: action)
+        }
+        #expect(may("AXTable"))
+        #expect(may("AXOutline"))
+        #expect(may("AXWebArea"))
+        for role in ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"] {
+            #expect(!may(role), "\(role)")
+            #expect(!may(role, viewer: false, window: true), "\(role)")
+        }
+        #expect(!may("AXWebArea", editable: true))
+        #expect(!may("AXWebArea", send: true))
+        #expect(!may("AXTable", [.shift, .other]))
+        #expect(may("AXGroup"))
+        #expect(may("AXWindow"))
+        #expect(!may("AXWebArea", viewer: false, window: true))
+        #expect(!may("AXTable", viewer: false))
+        #expect(MailKeys.help.contains { $0.0 == "⇧N" })
+    }
+
     /// Typing in a message being written always goes to Mail (David, 2026-11-26: "when i am
     /// in the text field of a mail message openshelf hotcut keys are trying to do stuff").
     /// Its body is a web area like a message being read, and Send stays off until To has an
     /// address, so neither tells them apart: only the main viewer (and a message window
     /// opened to read) take keys.
     @Test func typingInAMessageBeingWrittenGoesToMail() {
-        let letters: [Character] = ["o", "b", "r", "s", "f", "e", "x", "j", "k", "c", "u", "z", "?", "B", "U", "g", "*"]
+        let letters: [Character] = ["o", "b", "r", "s", "f", "e", "x", "j", "k", "c", "u", "z", "?", "B", "U", "N", "g", "*"]
         for key in letters {
             let action: MailKeys.Action? = if case .act(let a) = MailKeys.outcome(for: key, pending: nil) { a } else { nil }
             // The body of a new message: a web area, not editable as Accessibility reports it,

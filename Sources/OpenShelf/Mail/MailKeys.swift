@@ -53,6 +53,7 @@ enum MailKeys {
         "U": .toggleRead,
         "z": .menu("Edit", "Undo"),
         "c": .menu("File", "New Message"),
+        "N": .menu("Mailbox", "Get All New Mail"),
         "?": .showKeys,
         // David, 2026-11-20 evening: "shouldn't u be undo?" (vim); back to the list is Esc now.
         "u": .menu("Edit", "Undo"),
@@ -188,7 +189,8 @@ enum MailKeys {
         if gPrefix { return nil }
         guard let action else { return "a prefix outside the list" }
         switch action {
-        case .favorite, .firstMessage, .lastMessage: return nil
+        // ⇧N gets mail for every account, so it needs no message: anywhere in the viewer.
+        case .favorite, .firstMessage, .lastMessage, .menu("Mailbox", "Get All New Mail"): return nil
         default: break
         }
         // j/k from a message of a conversation in the reading pane move the viewer's list
@@ -706,7 +708,7 @@ enum MailKeys {
         ("e  or  ]", "archive (in an inbox, clears a fired reminder)"), ("[", "archive, then the message above"), ("x", "move to Trash (in an inbox, clears a fired reminder)"),
         ("r / a / f", "reply / reply all / forward"), ("s", "flag"), ("b", "snooze"),
         ("v  or  l", "move to a mailbox"), ("m", "mute"), ("!", "junk"),
-("⇧U", "mark read / unread (toggles)"), ("⇧B", "clear the reminder"), ("u  or  z", "undo"), ("c", "new message"),
+("⇧U", "mark read / unread (toggles)"), ("⇧B", "clear the reminder"), ("u  or  z", "undo"), ("c", "new message"), ("⇧N", "get new mail in all accounts"),
         ("* a", "select all"), ("* n", "select none"),
         ("Esc", "close a message window; else back to the list; in the list, select none (several selected)"), ("g g  /  G", "first / last message"), ("?", "this list"),
     ]
