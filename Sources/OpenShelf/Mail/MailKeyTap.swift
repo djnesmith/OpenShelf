@@ -229,7 +229,7 @@ final class MailKeyTap {
         return "\(type(of: window))\(window.isVisible ? "" : ", not visible")"
     }
 
-    private static func character(of event: CGEvent) -> Character? {
+    static func character(of event: CGEvent) -> Character? {
         var length = 0
         var chars = [UniChar](repeating: 0, count: 4)
         event.keyboardGetUnicodeString(maxStringLength: 4, actualStringLength: &length, unicodeString: &chars)
@@ -1255,8 +1255,17 @@ extension MailMenu {
 /// The `?` list: a small panel that never takes focus from Mail; any key closes it.
 @MainActor
 final class MailKeyHelp {
-    static let shared = MailKeyHelp()
+    static let shared = MailKeyHelp(title: "Mail keys", text: { MailKeys.helpText })
+    /// The same panel for the Reminders keys.
+    static let reminders = MailKeyHelp(title: "Reminders keys", text: { RemindersKeys.helpText })
+    private let title: String
+    private let text: @MainActor () -> String
     private var panel: NSPanel?
+
+    init(title: String, text: @escaping @MainActor () -> String) {
+        self.title = title
+        self.text = text
+    }
     var isOpen: Bool { panel?.isVisible == true }
 
     func show() {
@@ -1268,7 +1277,7 @@ final class MailKeyHelp {
     func close() { panel?.orderOut(nil) }
 
     private func make() -> NSPanel {
-        let label = NSTextField(labelWithString: MailKeys.helpText)
+        let label = NSTextField(labelWithString: text())
         label.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         // Sized to the text, so no line or row is cut; on a screen too small for it, the
         // text scrolls inside the largest panel that fits.
@@ -1277,7 +1286,7 @@ final class MailKeyHelp {
         let screen = NSScreen.main?.visibleFrame.size ?? CGSize(width: 1440, height: 900)
         let size = CGSize(width: min(fit.width + 2 * inset, screen.width * 0.9), height: min(fit.height + 2 * inset, screen.height * 0.9))
         let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .nonactivatingPanel, .utilityWindow], backing: .buffered, defer: false)
-        panel.title = "Mail keys"
+        panel.title = title
         panel.level = .floating
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false

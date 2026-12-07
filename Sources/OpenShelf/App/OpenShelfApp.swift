@@ -5,6 +5,8 @@ struct OpenShelfApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     /// Mail's single keys (MAIL-PLAN slice E): off until turned on here.
     @AppStorage(MailKeyTap.enabledKey) private var mailSingleKeys = false
+    /// Reminders' single keys (ROADMAP I6 slice 1): off until turned on here.
+    @AppStorage(RemindersKeyTap.enabledKey) private var remindersSingleKeys = false
 
     var body: some Scene {
         MenuBarExtra {
@@ -25,6 +27,8 @@ struct OpenShelfApp: App {
             openWheelButton
             Toggle("Mail Single Keys", isOn: $mailSingleKeys)
                 .onChange(of: mailSingleKeys) { MailKeyTap.shared.update(front: NSWorkspace.shared.frontmostApplication?.bundleIdentifier) }
+            Toggle("Reminders Single Keys", isOn: $remindersSingleKeys)
+                .onChange(of: remindersSingleKeys) { RemindersKeyTap.shared.update(front: NSWorkspace.shared.frontmostApplication?.bundleIdentifier) }
             Button("Check Mail (read only)") { MailHelpers.writeCheck() }
             Button("Check Reminders (read only)") { RemindersCheck.runLater() }
             Button("Take the Tour…") { TourWindowController.present() }

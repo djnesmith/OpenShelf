@@ -1,0 +1,250 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import OpenShelf
+
+/// The Reminders single keys' rules. The tap is never installed and Reminders never read.
+@MainActor
+struct RemindersKeysTests {
+    /// The reminders outline with the keyboard: where keys are taken.
+    static let inList = RemindersKeys.Focus(hasKeyboard: true, role: "AXOutline", isEditable: false, isReminderList: true,
+                                            windowIsStandard: true, hasSheetOrPopover: false, selectedCount: 1)
+
+    static func key(_ text: String, flags: CGEventFlags = []) -> CGEvent {
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)!
+        let chars = Array(text.utf16)
+        event.keyboardSetUnicodeString(stringLength: chars.count, unicodeString: chars)
+        event.flags = flags
+        return event
+    }
+
+    @Test func davidsKeys() {
+        #expect(RemindersKeys.outcome(for: "x") == .act(.delete))
+        #expect(RemindersKeys.outcome(for: "e") == .act(.complete))
+        #expect(RemindersKeys.outcome(for: "b") == .act(.dueDate))
+        #expect(RemindersKeys.outcome(for: "B") == .act(.clearDueDate))
+        #expect(RemindersKeys.outcome(for: "j") == .act(.next))
+        #expect(RemindersKeys.outcome(for: "k") == .act(.previous))
+        #expect(RemindersKeys.outcome(for: "u") == .act(.undo))
+        #expect(RemindersKeys.outcome(for: "z") == .act(.undo))
+        #expect(RemindersKeys.outcome(for: "?") == .act(.showKeys))
+        // Not in slice 1: g prefixes, v, s, c and anything else.
+        for key: Character in ["g", "v", "s", "c", "o", "a", "X", "E", "1"] {
+            #expect(RemindersKeys.outcome(for: key) == .pass)
+        }
+    }
+
+    @Test func takenOnlyWhenTheReminderListHasTheKeyboard() {
+        #expect(RemindersKeys.refusal(Self.inList, modifiers: []) == nil)
+        #expect(RemindersKeys.refusal(Self.inList, modifiers: .shift) == nil)
+        #expect(RemindersKeys.refusal(Self.inList, modifiers: .other) == "a modifier is held")
+        #expect(RemindersKeys.refusal(nil, modifiers: []) == "focus can't be read")
+        var focus = Self.inList
+        // Typing a title or notes (Check Reminders look 3: the title's AXTextField has focus).
+        focus.role = "AXTextField"
+        #expect(RemindersKeys.refusal(focus, modifiers: []) != nil)
+        focus.role = "AXTextArea"
+        #expect(RemindersKeys.refusal(focus, modifiers: []) != nil)
+        focus = Self.inList
+        focus.isEditable = true
+        #expect(RemindersKeys.refusal(focus, modifiers: []) == "focus is editable")
+        focus = Self.inList
+        focus.isReminderList = false
+        #expect(RemindersKeys.refusal(focus, modifiers: []) == "focus is not the reminder list")
+        focus.isSidebar = true
+        #expect(RemindersKeys.refusal(focus, modifiers: []) == "focus is the sidebar")
+        focus = Self.inList
+        focus.hasSheetOrPopover = true
+        #expect(RemindersKeys.refusal(focus, modifiers: []) == "a sheet or popover is up")
+        focus = Self.inList
+        focus.windowIsStandard = false
+        #expect(RemindersKeys.refusal(focus, modifiers: []) == "the window isn't a standard window")
+        focus = Self.inList
+        focus.hasKeyboard = false
+        #expect(RemindersKeys.refusal(focus, modifiers: []) == "Reminders doesn't have the keyboard")
+        // A dialog's button has focus while a repeating reminder's delete asks.
+        focus = Self.inList
+        focus.role = "AXButton"
+        #expect(RemindersKeys.refusal(focus, modifiers: []) != nil)
+    }
+
+    @Test func escapeSelectsNoneOrGoesBackToTheList() {
+        var focus = Self.inList
+        focus.selectedCount = 3
+        #expect(RemindersKeys.escapePlan(focus, modifiers: []) == .clearSelection)
+        focus.selectedCount = 1
+        #expect(RemindersKeys.escapePlan(focus, modifiers: []) == .pass)
+        focus.isReminderList = false
+        focus.isSidebar = true
+        #expect(RemindersKeys.escapePlan(focus, modifiers: []) == .focusList)
+        // An empty list (no reminder rows): Reminders' own Esc.
+        focus.isSidebar = false
+        #expect(RemindersKeys.escapePlan(focus, modifiers: []) == .pass)
+        focus = Self.inList
+        focus.role = "AXTextField"
+        #expect(RemindersKeys.escapePlan(focus, modifiers: []) == .pass)
+        focus = Self.inList
+        focus.selectedCount = 3
+        focus.hasSheetOrPopover = true
+        #expect(RemindersKeys.escapePlan(focus, modifiers: []) == .pass)
+        focus.hasSheetOrPopover = false
+        #expect(RemindersKeys.escapePlan(focus, modifiers: .shift) == .pass)
+        #expect(RemindersKeys.escapePlan(nil, modifiers: []) == .pass)
+    }
+
+    @Test func jAndKSkipHeadersAndTheNewReminderRow() {
+        // Two header rows, two reminders, a section row, a reminder, the empty
+        // new-reminder row and an empty row.
+        let reminders: Set<Int> = [2, 3, 5]
+        let isReminder: (Int) -> Bool = { reminders.contains($0) }
+        #expect(RemindersKeys.targetRow(current: nil, step: 1, count: 8, isReminder: isReminder) == 2)
+        #expect(RemindersKeys.targetRow(current: nil, step: -1, count: 8, isReminder: isReminder) == 5)
+        #expect(RemindersKeys.targetRow(current: 3, step: 1, count: 8, isReminder: isReminder) == 5)
+        #expect(RemindersKeys.targetRow(current: 5, step: 1, count: 8, isReminder: isReminder) == nil)
+        #expect(RemindersKeys.targetRow(current: 2, step: -1, count: 8, isReminder: isReminder) == nil)
+        #expect(RemindersKeys.targetRow(current: 5, step: -1, count: 8, isReminder: isReminder) == 3)
+        #expect(RemindersKeys.targetRow(current: nil, step: 1, count: 0, isReminder: { _ in true }) == nil)
+        #expect(RemindersKeys.targetRow(current: nil, step: 1, count: 3, isReminder: { _ in false }) == nil)
+    }
+
+    @Test func deleteIsClaimedOnlyWhenTheRowsLeftAndNoDialogIsUp() {
+        #expect(RemindersKeys.deleteResult(rowsBefore: 8, selectedBefore: 1, rowsAfter: 7, selectedGone: true, dialogUp: false, undoTitle: "Undo Delete Reminder") == .deleted(undo: true))
+        #expect(RemindersKeys.deleteResult(rowsBefore: 8, selectedBefore: 1, rowsAfter: 7, selectedGone: true, dialogUp: false, undoTitle: "Undo") == .deleted(undo: false))
+        #expect(RemindersKeys.deleteResult(rowsBefore: 8, selectedBefore: 1, rowsAfter: 7, selectedGone: true, dialogUp: false, undoTitle: nil) == .deleted(undo: false))
+        // A reminder with its subtasks shown takes their rows too.
+        #expect(RemindersKeys.deleteResult(rowsBefore: 8, selectedBefore: 1, rowsAfter: 5, selectedGone: true, dialogUp: false, undoTitle: "Undo Delete Reminder") == .deleted(undo: true))
+        #expect(RemindersKeys.deleteResult(rowsBefore: 8, selectedBefore: 2, rowsAfter: 6, selectedGone: true, dialogUp: false, undoTitle: nil) == .deleted(undo: false))
+        // Not yet: rows still there, or only some left.
+        #expect(RemindersKeys.deleteResult(rowsBefore: 8, selectedBefore: 1, rowsAfter: 8, selectedGone: true, dialogUp: false, undoTitle: nil) == .notYet)
+        #expect(RemindersKeys.deleteResult(rowsBefore: 8, selectedBefore: 2, rowsAfter: 7, selectedGone: true, dialogUp: false, undoTitle: nil) == .notYet)
+        #expect(RemindersKeys.deleteResult(rowsBefore: 8, selectedBefore: 0, rowsAfter: 7, selectedGone: true, dialogUp: false, undoTitle: nil) == .notYet)
+        #expect(RemindersKeys.deleteResult(rowsBefore: 8, selectedBefore: 1, rowsAfter: nil, selectedGone: nil, dialogUp: false, undoTitle: nil) == .notYet)
+        // Fewer rows, but a selected row is still there (another row left, e.g. a reminder
+        // completed a moment before): no claim.
+        #expect(RemindersKeys.deleteResult(rowsBefore: 8, selectedBefore: 1, rowsAfter: 7, selectedGone: false, dialogUp: false, undoTitle: nil) == .notYet)
+        // The list couldn't be read after: no claim.
+        #expect(RemindersKeys.deleteResult(rowsBefore: 8, selectedBefore: 1, rowsAfter: 0, selectedGone: nil, dialogUp: false, undoTitle: nil) == .notYet)
+        // A repeating reminder's "all / one / cancel": David's to answer, nothing claimed.
+        #expect(RemindersKeys.deleteResult(rowsBefore: 8, selectedBefore: 1, rowsAfter: 7, selectedGone: true, dialogUp: true, undoTitle: nil) == .waiting)
+        #expect(RemindersKeys.deleteToast(.waiting) == nil)
+        #expect(RemindersKeys.deleteToast(.deleted(undo: true)) == "Deleted · u to undo")
+        #expect(RemindersKeys.deleteToast(.deleted(undo: false)) == "Deleted")
+        #expect(RemindersKeys.deleteToast(.notYet) == "Not sure it was deleted")
+    }
+
+    @Test func menuPathsAreRemindersOwn() {
+        #expect(RemindersKeys.complete == ["Edit", "Mark as Completed"])
+        #expect(RemindersKeys.delete == ["Edit", "Delete"])
+        #expect(RemindersKeys.duePresets.map { RemindersKeys.dueDateMenu + [$0] }.allSatisfy { $0.count == 3 })
+        // Every title is one Check Reminders found in Reminders 7.0's menu bar.
+        for title in RemindersKeys.complete + RemindersKeys.delete + RemindersKeys.dueDateMenu + RemindersKeys.duePresets + [RemindersKeys.clearDue] {
+            #expect(RemindersCheckText.menuTitles.contains(title), "\(title)")
+        }
+        #expect(RemindersCheckText.undoActions.contains(String(RemindersKeys.deleteUndoTitle.dropFirst("Undo ".count))))
+    }
+
+    @Test func helpNamesDueDateNeverSnooze() {
+        let text = RemindersKeys.helpText
+        #expect(text.contains("Due Date"))
+        #expect(!text.lowercased().contains("snooze"))
+        for (key, _) in RemindersKeys.help { #expect(text.contains(key)) }
+    }
+
+    // MARK: The tap's answer, with fake focus
+
+    final class Calls {
+        var actions: [RemindersKeys.Action] = []
+        var escapes: [RemindersKeys.EscapePlan] = []
+    }
+
+    func takes(_ event: CGEvent, focus: RemindersKeys.Focus?, ownPanel: Bool = false, helpOpen: Bool = false, calls: Calls) -> Bool {
+        RemindersKeyTap().takes(type: .keyDown, event: event, ownPanelHasKeyboard: ownPanel, helpIsOpen: helpOpen, closeHelp: {},
+                                focus: { focus }, perform: { calls.actions.append($0) }, escape: { calls.escapes.append($0) })
+    }
+
+    @Test func tapTakesKeysInTheListAndPassesTyping() {
+        let calls = Calls()
+        #expect(takes(Self.key("x"), focus: Self.inList, calls: calls))
+        #expect(takes(Self.key("B", flags: .maskShift), focus: Self.inList, calls: calls))
+        var typing = Self.inList
+        typing.role = "AXTextField"
+        #expect(!takes(Self.key("x"), focus: typing, calls: calls))
+        #expect(!takes(Self.key("e"), focus: nil, calls: calls))
+        // ⌘X is Cut, never x.
+        #expect(!takes(Self.key("x", flags: .maskCommand), focus: Self.inList, calls: calls))
+        // Not a Reminders key: passes.
+        #expect(!takes(Self.key("q"), focus: Self.inList, calls: calls))
+        // Caps Lock: b would be ⇧B; it passes.
+        #expect(!takes(Self.key("B", flags: .maskAlphaShift), focus: Self.inList, calls: calls))
+        #expect(calls.actions == [.delete, .clearDueDate])
+    }
+
+    @Test func controlNAndPAreJAndK() {
+        let calls = Calls()
+        #expect(takes(Self.key("\u{0E}", flags: .maskControl), focus: Self.inList, calls: calls))
+        #expect(takes(Self.key("\u{10}", flags: .maskControl), focus: Self.inList, calls: calls))
+        #expect(calls.actions == [.next, .previous])
+    }
+
+    @Test func ownPanelGetsEveryKeyAndHelpClosesOnAny() {
+        let calls = Calls()
+        // The Due Date prompt has the keyboard: its digits and Esc are its own.
+        #expect(!takes(Self.key("1"), focus: Self.inList, ownPanel: true, calls: calls))
+        #expect(!takes(Self.key("x"), focus: Self.inList, ownPanel: true, calls: calls))
+        // Help open: any key closes it; in the list the key is taken and does nothing.
+        #expect(takes(Self.key("x"), focus: Self.inList, helpOpen: true, calls: calls))
+        // Help open while typing in a title: the key still goes to Reminders.
+        var typing = Self.inList
+        typing.role = "AXTextField"
+        #expect(!takes(Self.key("e"), focus: typing, helpOpen: true, calls: calls))
+        #expect(calls.actions.isEmpty)
+    }
+
+    @Test func heldKeysDoNotRepeatExceptJAndK() {
+        let calls = Calls()
+        let held = Self.key("x")
+        held.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        #expect(takes(Self.key("x"), focus: Self.inList, calls: calls))
+        #expect(takes(held, focus: Self.inList, calls: calls))
+        #expect(takes(held, focus: Self.inList, calls: calls))
+        let heldJ = Self.key("j")
+        heldJ.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        #expect(takes(heldJ, focus: Self.inList, calls: calls))
+        #expect(calls.actions == [.delete, .next])
+    }
+
+    @Test func passedKeysAreLoggedOnceAMinuteWithoutTheKey() {
+        var lines: [String] = []
+        let tap = RemindersKeyTap()
+        tap.note = { lines.append($0) }
+        var typing = Self.inList
+        typing.role = "AXTextField"
+        for letter in ["e", "x", "j", "u"] {
+            _ = tap.takes(type: .keyDown, event: Self.key(letter), ownPanelHasKeyboard: false, helpIsOpen: false, closeHelp: {},
+                          focus: { typing }, perform: { _ in }, escape: { _ in })
+        }
+        #expect(lines.count == 1)
+        #expect(lines.allSatisfy { !$0.contains("key e") && !$0.contains("key x") })
+    }
+
+    @Test func escapeIsTakenOnlyWithAPlan() {
+        let calls = Calls()
+        var several = Self.inList
+        several.selectedCount = 2
+        #expect(takes(Self.key("\u{1b}"), focus: several, calls: calls))
+        #expect(!takes(Self.key("\u{1b}"), focus: Self.inList, calls: calls))
+        #expect(calls.escapes == [.clearSelection])
+    }
+
+    @Test func dueDatePromptPicksRemindersOwnChoices() {
+        let prompt = DueDatePrompt()
+        var chosen: [String] = []
+        prompt.prepare { chosen.append($0) }
+        prompt.choose(1)
+        prompt.prepare { chosen.append($0) }
+        prompt.choose(9)
+        prompt.close()
+        #expect(chosen == ["Tomorrow"])
+        #expect(prompt.promptPanel?.title == "Due Date")
+    }
+}

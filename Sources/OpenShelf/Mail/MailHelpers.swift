@@ -57,6 +57,7 @@ final class MailHelpers {
     /// open, OpenShelf is in front and the shortcut stays off.
     func frontAppChanged(to bundleID: String?) {
         MailKeyTap.shared.update(front: bundleID)
+        RemindersKeyTap.shared.update(front: bundleID)
         let listen = Self.shouldListen(front: bundleID)
         if listen {
             GlobalHotKey.mail.register(promptShortcut)

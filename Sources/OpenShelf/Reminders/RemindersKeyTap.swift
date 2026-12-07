@@ -1,0 +1,411 @@
+import AppKit
+import ApplicationServices
+
+/// The Reminders single keys' key tap: on only while the setting is on and Reminders is in
+/// front. Takes a key only by RemindersKeys' rules; anything else goes to Reminders.
+@MainActor
+final class RemindersKeyTap {
+    static let shared = RemindersKeyTap()
+    static let enabledKey = "RemindersSingleKeys"
+
+    private var tap: CFMachPort?
+    private var source: CFRunLoopSource?
+    /// Where the tap says why, in keys.log; replaced in tests. Reasons only, never a key.
+    var note: @MainActor (String) -> Void = { KeysLog.note("reminders: " + $0) }
+    private var lastNote: (line: String, at: Date)?
+
+    static var isEnabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
+
+    func update(front bundleID: String?) {
+        if Self.isEnabled, bundleID == RemindersApp.bundleID { install() } else { remove() }
+    }
+
+    private func install() {
+        guard tap == nil else { return }
+        let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
+        guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask, callback: { _, type, event, _ in
+            nonisolated(unsafe) let event = event
+            let takes = MainActor.assumeIsolated { RemindersKeyTap.shared.takes(type: type, event: event) }
+            return takes ? nil : Unmanaged.passUnretained(event)
+        }, userInfo: nil) else {
+            note("tap not created: macOS refused it (Accessibility)")
+            ToastController.shared.show(Toast(systemImage: "keyboard", title: "Reminders keys are off", subtitle: "macOS didn't allow the key tap (Accessibility)"), for: .seconds(4))
+            return
+        }
+        tap = port
+        source = CFMachPortCreateRunLoopSource(nil, port, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: port, enable: true)
+        note("tap on: Reminders in front")
+    }
+
+    func remove() {
+        if tap != nil { note("tap off: Reminders not in front") }
+        if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
+        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        tap = nil
+        source = nil
+        MailKeyHelp.reminders.close()
+        DueDatePrompt.shared.close()
+    }
+
+    /// A reason, logged once a minute while it stays the same: typing in a title passes
+    /// keys for the same reason over and over.
+    func passed(_ reason: String, now: Date = .now) {
+        if let lastNote, lastNote.line == reason, now.timeIntervalSince(lastNote.at) < 60 { return }
+        lastNote = (reason, now)
+        note("key passed: \(reason)")
+    }
+
+    /// Whether the tap takes this key from Reminders; false whenever in doubt. The closures
+    /// are for tests: `perform` and `escape` run after the tap returns, so the key is gone
+    /// before Reminders' menu is used.
+    func takes(type: CGEventType, event: CGEvent, ownPanelHasKeyboard: Bool = NSApp.keyWindow != nil,
+               helpIsOpen: Bool = MailKeyHelp.reminders.isOpen, closeHelp: @MainActor () -> Void = { MailKeyHelp.reminders.close() },
+               focus: @MainActor () -> RemindersKeys.Focus? = RemindersKeyActions.readFocus,
+               perform: @escaping @MainActor (RemindersKeys.Action) -> Void = { action in DispatchQueue.main.async { MainActor.assumeIsolated { RemindersKeyActions.perform(action) } } },
+               escape: @escaping @MainActor (RemindersKeys.EscapePlan) -> Void = { plan in DispatchQueue.main.async { MainActor.assumeIsolated { RemindersKeyActions.escape(plan) } } }) -> Bool {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            note("tap turned off by macOS; back on")
+            return false
+        }
+        guard type == .keyDown, var key = MailKeyTap.character(of: event) else { return false }
+        let flags = event.flags
+        var modifiers: MailKeys.Modifiers = []
+        let controlOnly = flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift, .maskSecondaryFn, .maskAlphaShift]) == .maskControl
+        if let alias = MailKeys.controlAlias(key, controlOnly: controlOnly) {
+            key = alias
+        } else {
+            if flags.contains(.maskShift) { modifiers.insert(.shift) }
+            // Caps Lock counts as a modifier: it would make b into ⇧B.
+            if !flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskSecondaryFn, .maskAlphaShift]).isEmpty { modifiers.insert(.other) }
+        }
+        // One of OpenShelf's own panels (the Due Date prompt) has the keyboard: every key is
+        // typed there.
+        if ownPanelHasKeyboard, !helpIsOpen { return false }
+        // The help panel never has the keyboard: any key closes it, and is taken (doing
+        // nothing else) only where a Reminders key would be; typing still goes to Reminders.
+        if helpIsOpen {
+            closeHelp()
+            return RemindersKeys.refusal(focus(), modifiers: modifiers) == nil
+        }
+        let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+        if key == RemindersKeys.escape {
+            guard !isRepeat else { return false }
+            let plan = RemindersKeys.escapePlan(focus(), modifiers: modifiers)
+            guard plan != .pass else { return false }
+            escape(plan)
+            return true
+        }
+        guard case .act(let action) = RemindersKeys.outcome(for: key) else { return false }
+        if let refusal = RemindersKeys.refusal(focus(), modifiers: modifiers) {
+            passed(refusal)
+            return false
+        }
+        // A held key: its repeats are taken and do nothing, except j and k.
+        if isRepeat, !RemindersKeys.repeats(action) { return true }
+        perform(action)
+        return true
+    }
+}
+
+/// What a Reminders single key does, through Reminders' own menu items and its reminder
+/// list's selection. Nothing here answers a Reminders dialog.
+@MainActor
+enum RemindersKeyActions {
+    /// A delete is being checked: another x does nothing until it is done.
+    private(set) static var deleting = false
+
+    static func app() -> AXUIElement? {
+        guard let reminders = RemindersApp.running else { return nil }
+        let app = AXUIElementCreateApplication(reminders.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, 0.1)
+        return app
+    }
+
+    static func hasKeyboard(pid: pid_t) -> Bool {
+        let systemWide = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWide, 0.1)
+        guard let focused = AXMenuNode.element(systemWide, kAXFocusedApplicationAttribute) else { return false }
+        var focusedPid: pid_t = 0
+        return AXUIElementGetPid(focused, &focusedPid) == .success && focusedPid == pid
+    }
+
+    /// The outline's rows; nil when they can't be read.
+    static func rows(_ outline: AXUIElement) -> [AXUIElement]? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(outline, kAXRowsAttribute as CFString, &value) == .success else { return nil }
+        return value as? [AXUIElement]
+    }
+
+    /// The first `count` rows only: a large list isn't read whole on every key.
+    static func firstRows(_ outline: AXUIElement, count: Int) -> [AXUIElement] {
+        var values: CFArray?
+        guard AXUIElementCopyAttributeValues(outline, kAXRowsAttribute as CFString, 0, count, &values) == .success else { return [] }
+        return (values as? [AXUIElement]) ?? []
+    }
+
+    /// The selected rows; nil when they can't be read.
+    static func selectedRows(_ outline: AXUIElement) -> [AXUIElement]? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(outline, kAXSelectedRowsAttribute as CFString, &value) == .success else { return nil }
+        return (value as? [AXUIElement]) ?? []
+    }
+
+    /// The identifier of the cell view in a row (TTRMRemindersListCellView in the reminder
+    /// list, TTRMAccountsLists… in the sidebar), 3 levels deep at most.
+    static func cellIdentifier(_ row: AXUIElement) -> String? {
+        func find(_ node: AXUIElement, depth: Int) -> String? {
+            if let id = AXMenuNode.string(node, kAXIdentifierAttribute), id.hasPrefix("TTRM") { return id }
+            guard depth < 3 else { return nil }
+            for child in AXMenuNode.childElements(node) { if let found = find(child, depth: depth + 1) { return found } }
+            return nil
+        }
+        return find(row, depth: 0)
+    }
+
+    /// A reminder's row holds a TTRMRemindersListCellView with a title text field (Check
+    /// Reminders looks 1 and 3); header rows hold static text only, and the empty
+    /// new-reminder row's title is empty.
+    static func isReminderRow(_ row: AXUIElement) -> Bool {
+        func cell(_ node: AXUIElement, depth: Int) -> AXUIElement? {
+            if AXMenuNode.string(node, kAXIdentifierAttribute) == "TTRMRemindersListCellView" { return node }
+            guard depth < 3 else { return nil }
+            for child in AXMenuNode.childElements(node) { if let found = cell(child, depth: depth + 1) { return found } }
+            return nil
+        }
+        guard let view = cell(row, depth: 0) else { return false }
+        return AXMenuNode.childElements(view).contains { child in
+            guard AXMenuNode.string(child, kAXRoleAttribute) == kAXTextFieldRole else { return false }
+            var value: CFTypeRef?
+            AXUIElementCopyAttributeValue(child, kAXValueAttribute as CFString, &value)
+            return !((value as? String) ?? "").isEmpty
+        }
+    }
+
+    /// Which outline this is, from the first rows' cell views: the reminder list (even the
+    /// empty new-reminder row has its cell), the sidebar, or neither (an empty list).
+    enum OutlineKind { case reminders, sidebar, unknown }
+
+    static func outlineKind(_ outline: AXUIElement) -> OutlineKind {
+        for row in firstRows(outline, count: 60) {
+            switch cellIdentifier(row) {
+            case "TTRMRemindersListCellView"?: return .reminders
+            case let id? where id.hasPrefix("TTRMAccountsLists"): return .sidebar
+            default: continue
+            }
+        }
+        return .unknown
+    }
+
+    /// Reminders as the key rule needs it; nil when it can't be read. Reads the role first:
+    /// anywhere but an outline (typing in a field), nothing more is read.
+    static func readFocus() -> RemindersKeys.Focus? {
+        guard let reminders = RemindersApp.running, let app = app(),
+              let focused = AXMenuNode.element(app, kAXFocusedUIElementAttribute) else { return nil }
+        let role = AXMenuNode.string(focused, kAXRoleAttribute)
+        var focus = RemindersKeys.Focus(hasKeyboard: true, role: role, isEditable: false, isReminderList: false,
+                                        windowIsStandard: true, hasSheetOrPopover: false)
+        guard role == "AXOutline" else { return focus }
+        var editable: CFTypeRef?
+        AXUIElementCopyAttributeValue(focused, "AXEditable" as CFString, &editable)
+        let window = AXMenuNode.element(app, kAXFocusedWindowAttribute)
+        let kind = outlineKind(focused)
+        focus.hasKeyboard = hasKeyboard(pid: reminders.processIdentifier)
+        focus.isEditable = (editable as? Bool) ?? false
+        focus.isReminderList = kind == .reminders
+        focus.isSidebar = kind == .sidebar
+        focus.windowIsStandard = window.flatMap { AXMenuNode.string($0, kAXSubroleAttribute) } == kAXStandardWindowSubrole
+        focus.hasSheetOrPopover = MailKeyTap.hasSheetOrPopover(app)
+        focus.selectedCount = selectedRows(focused)?.count ?? 0
+        return focus
+    }
+
+    /// The reminders outline, when the key rule still holds now: checked again when an
+    /// action runs, since the key went first and focus may have moved meanwhile.
+    static func listIfStillAllowed() -> AXUIElement? {
+        guard RemindersKeys.refusal(readFocus(), modifiers: []) == nil, let app = app(),
+              let focused = AXMenuNode.element(app, kAXFocusedUIElementAttribute) else {
+            KeysLog.note("reminders: action dropped, the reminder list no longer has the keyboard")
+            return nil
+        }
+        return focused
+    }
+
+    static func perform(_ action: RemindersKeys.Action) {
+        if action == .showKeys {
+            MailKeyHelp.reminders.show()
+            return
+        }
+        guard let list = listIfStillAllowed() else { return }
+        switch action {
+        case .next: move(list, by: 1)
+        case .previous: move(list, by: -1)
+        case .complete: press(RemindersKeys.complete)
+        case .delete: delete(list)
+        case .dueDate: askDueDate(list)
+        case .clearDueDate: press(RemindersKeys.dueDateMenu + [RemindersKeys.clearDue])
+        case .undo: undo()
+        case .showKeys: break
+        }
+    }
+
+    static func move(_ list: AXUIElement, by step: Int) {
+        guard let rows = rows(list) else { return }
+        let current = selectedRows(list)?.first.flatMap { row in rows.firstIndex { CFEqual($0, row) } }
+        guard let target = RemindersKeys.targetRow(current: current, step: step, count: rows.count, isReminder: { isReminderRow(rows[$0]) }) else { return }
+        let result = AXUIElementSetAttributeValue(list, kAXSelectedRowsAttribute as CFString, [rows[target]] as CFArray)
+        AXUIElementPerformAction(rows[target], "AXScrollToVisible" as CFString)
+        KeysLog.note("reminders: \(step > 0 ? "j" : "k"): row \(target + 1) of \(rows.count), \(result == .success ? "selected" : "AXError \(result.rawValue)")")
+    }
+
+    static func escape(_ plan: RemindersKeys.EscapePlan) {
+        guard let app = app(), let focused = AXMenuNode.element(app, kAXFocusedUIElementAttribute) else { return }
+        switch plan {
+        case .pass:
+            return
+        case .clearSelection:
+            guard outlineKind(focused) == .reminders else { return }
+            AXUIElementSetAttributeValue(focused, kAXSelectedRowsAttribute as CFString, [] as CFArray)
+        case .focusList:
+            guard let window = AXMenuNode.element(app, kAXFocusedWindowAttribute), let list = reminderList(in: window, depth: 0) else { return }
+            AXUIElementSetAttributeValue(list, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        }
+    }
+
+    /// The reminders outline anywhere in `window` (the sidebar's outline is skipped).
+    static func reminderList(in element: AXUIElement, depth: Int) -> AXUIElement? {
+        guard depth < 8 else { return nil }
+        for child in AXMenuNode.childElements(element) {
+            if AXMenuNode.string(child, kAXRoleAttribute) == "AXOutline" {
+                if outlineKind(child) == .reminders { return child }
+                continue
+            }
+            if let found = reminderList(in: child, depth: depth + 1) { return found }
+        }
+        return nil
+    }
+
+    static func menuBar() -> [MenuNode]? {
+        guard let app = app() else { return nil }
+        AXUIElementSetMessagingTimeout(app, 1)
+        guard let bar = AXMenuNode.element(app, kAXMenuBarAttribute) else { return nil }
+        return AXMenuNode.childElements(bar).map(AXMenuNode.init)
+    }
+
+    /// Reminders' menu item at `path` when it is there and on; else a toast says why.
+    static func enabledItem(_ path: [String]) -> MenuNode? {
+        let name = path.joined(separator: " › ")
+        guard let bar = menuBar() else { return notPressed(name, "Reminders' menus can't be read") }
+        guard let item = MailMenu.find(path, in: bar) else { return notPressed(name, "no \(name) in Reminders' menu") }
+        guard item.isEnabled else { return notPressed(name, "\(path.last ?? name) is off here") }
+        return item
+    }
+
+    /// Presses Reminders' menu item at `path`, once.
+    @discardableResult
+    static func press(_ path: [String]) -> Bool {
+        guard let item = enabledItem(path) else { return false }
+        let name = path.joined(separator: " › ")
+        guard item.press() else {
+            _ = notPressed(name, "\(path.last ?? name) didn't respond")
+            return false
+        }
+        KeysLog.note("reminders: menu \(name): pressed")
+        return true
+    }
+
+    private static func notPressed(_ name: String, _ reason: String) -> MenuNode? {
+        KeysLog.note("reminders: menu \(name): not pressed, \(reason)")
+        ToastController.shared.show(Toast(systemImage: "keyboard", title: "Reminders key did nothing", subtitle: reason), for: .seconds(3))
+        return nil
+    }
+
+    /// A dialog of Reminders' own is up: a sheet or popover, a window that isn't standard,
+    /// or a window other than `window` in front.
+    static func dialogUp(app: AXUIElement, window: AXUIElement?) -> Bool {
+        if MailKeyTap.hasSheetOrPopover(app) { return true }
+        guard let front = AXMenuNode.element(app, kAXFocusedWindowAttribute) else { return true }
+        if AXMenuNode.string(front, kAXSubroleAttribute) != kAXStandardWindowSubrole { return true }
+        return window.map { !CFEqual($0, front) } ?? false
+    }
+
+    static func undoTitle() -> String? {
+        guard let edit = menuBar()?.first(where: { $0.title == "Edit" }) else { return nil }
+        let titles = edit.children.map(\.title)
+        return MailKeys.undoIndex(in: titles).map { titles[$0] }
+    }
+
+    private static func say(_ title: String, _ subtitle: String? = nil, image: String = "keyboard") {
+        ToastController.shared.show(Toast(systemImage: image, title: title, subtitle: subtitle), for: .seconds(3))
+    }
+
+    /// x: Edit › Delete once, on what the list has selected, and only reminders (never a
+    /// header or the new-reminder row). Reminders' own dialogs (repeating reminders,
+    /// subtasks) are left for David; "Deleted" is said only when the selected rows left and
+    /// no dialog is up. The press's own answer isn't trusted: a dialog it opens can make it
+    /// answer an error.
+    static func delete(_ list: AXUIElement) {
+        guard !deleting else { return }
+        guard let app = app(), let rowsBefore = rows(list), let selected = selectedRows(list) else {
+            return say("Not deleted", "Reminders' list can't be read")
+        }
+        guard !selected.isEmpty else { return say("Nothing selected", "Select a reminder first") }
+        guard selected.allSatisfy(isReminderRow) else { return say("Not deleted", "Select only reminders") }
+        guard let item = enabledItem(RemindersKeys.delete) else { return }
+        let window = AXMenuNode.element(app, kAXFocusedWindowAttribute)
+        deleting = true
+        _ = item.press()
+        KeysLog.note("reminders: menu Edit › Delete: pressed on \(selected.count) selected")
+        Task { @MainActor in
+            defer { deleting = false }
+            var result = RemindersKeys.DeleteResult.notYet
+            for _ in 0..<6 {
+                try? await Task.sleep(for: .milliseconds(250))
+                let dialog = dialogUp(app: app, window: window)
+                let rowsNow = dialog ? nil : rows(list)
+                let gone = rowsNow.map { now in !selected.contains { old in now.contains { CFEqual($0, old) } } }
+                result = RemindersKeys.deleteResult(rowsBefore: rowsBefore.count, selectedBefore: selected.count, rowsAfter: rowsNow?.count,
+                                                    selectedGone: gone, dialogUp: dialog, undoTitle: dialog ? nil : undoTitle())
+                if result != .notYet { break }
+            }
+            KeysLog.note("reminders: x on \(selected.count) selected: \(result)")
+            if let toast = RemindersKeys.deleteToast(result) { say(toast, image: "trash") }
+        }
+    }
+
+    /// b: the prompt opens only with a reminder selected; the choice is pressed only if the
+    /// rule still holds then.
+    static func askDueDate(_ list: AXUIElement) {
+        guard let selected = selectedRows(list), !selected.isEmpty else { return say("Nothing selected", "Select a reminder first", image: "calendar") }
+        DueDatePrompt.shared.show { setDueDate($0) }
+    }
+
+    /// After a choice in the prompt: Reminders gets the front back, then Edit › Mark Due
+    /// Date As › that choice, if the key rule holds and a reminder is still selected. A
+    /// dialog after it (a repeating reminder) is David's: no toast then.
+    static func setDueDate(_ title: String) {
+        RemindersApp.running?.activate()
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard let app = app(), let list = listIfStillAllowed(), let selected = selectedRows(list), !selected.isEmpty else {
+                return say("Due Date not set", "Select a reminder first", image: "calendar")
+            }
+            let window = AXMenuNode.element(app, kAXFocusedWindowAttribute)
+            guard let item = enabledItem(RemindersKeys.dueDateMenu + [title]) else { return }
+            _ = item.press()
+            KeysLog.note("reminders: menu Edit › Mark Due Date As › \(title): pressed")
+            try? await Task.sleep(for: .milliseconds(300))
+            if !dialogUp(app: app, window: window) { say("Due Date: \(title)", image: "calendar") }
+        }
+    }
+
+    /// u and z: Edit's first item that is "Undo" or starts with "Undo ", when it is on.
+    static func undo() {
+        guard let bar = menuBar(), let edit = bar.first(where: { $0.title == "Edit" }) else { return }
+        let titles = edit.children.map(\.title)
+        guard let index = MailKeys.undoIndex(in: titles) else { return }
+        press(["Edit", titles[index]])
+    }
+}
