@@ -33,6 +33,9 @@ final class SnoozePrompt: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var calendar = Calendar.current
     var now: () -> Date = { .now }
 
+    /// The text typed when Return chose a time; empty after a preset.
+    private(set) var chosenText = ""
+
     /// What the prompt would use now: the typed time, or nil when nothing is understood.
     var chosen: Date? { SnoozeTime.parse(field.stringValue, now: now(), calendar: calendar) }
 
@@ -52,6 +55,7 @@ final class SnoozePrompt: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         self.onChoose = onChoose
         self.onCancel = onCancel
         self.onMenuPreset = onMenuPreset
+        chosenText = ""
         let panel = self.panel ?? makePanel()
         field.stringValue = ""
         update()
@@ -126,7 +130,10 @@ final class SnoozePrompt: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         if selector == #selector(NSResponder.insertNewline(_:)) {
             // Nothing understood: "Not understood" already says so; no sound.
-            if let date = chosen { choose(date) }
+            if let date = chosen {
+                chosenText = field.stringValue
+                choose(date)
+            }
             return true
         }
         if selector == #selector(NSResponder.cancelOperation(_:)) {

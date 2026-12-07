@@ -201,6 +201,91 @@ enum RemindersKeys {
     /// after a half-done typed date.
     static let dueDateUndoTitles: Set<String> = ["Undo Due Date Change", "Undo Time Change"]
 
+    /// The QuickBar's fields (Check Reminders looks 3, 5, 6, 9): Date is a text field that
+    /// can be set and confirmed; Time is a group whose child text field can.
+    static let quickBarDateID = "RemindersList.QuickBar.ID.Date"
+    static let quickBarTimeID = "RemindersList.QuickBar.ID.Time"
+    /// The longest the cursor may stay in the reminder's title (where David's typing would
+    /// go): past it, nothing more is written and the list gets the keyboard back.
+    static let typedDueDateCap: Duration = .milliseconds(1500)
+
+    /// The text written into the Date field: the medium date style in David's locale
+    /// ("Dec 12, 2026"). Month as a word and the year written out: no day-month order to
+    /// guess and no year to infer, which is what a date field's parser reads most surely.
+    static func fieldDate(_ date: Date, calendar: Calendar, locale: Locale = .current) -> String {
+        formatter(calendar: calendar, locale: locale, date: .medium, time: .none).string(from: date)
+    }
+
+    /// The text written into the Time field: the short time style ("2:00 PM"), the form the
+    /// field shows (look 9: 7 characters).
+    static func fieldTime(_ date: Date, calendar: Calendar, locale: Locale = .current) -> String {
+        formatter(calendar: calendar, locale: locale, date: .none, time: .short).string(from: date)
+    }
+
+    /// The day the Date field shows after a change: "Today", "Tomorrow", "Yesterday", or a
+    /// date in a usual style, with or without a weekday or year. Nil when it can't be read:
+    /// never a guess.
+    static func shownDay(_ text: String, now: Date, calendar: Calendar, locale: Locale = .current) -> DateComponents? {
+        let shown = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let today = calendar.startOfDay(for: now)
+        let relative = ["today": 0, "tomorrow": 1, "yesterday": -1]
+        if let days = relative[shown.lowercased()], let day = calendar.date(byAdding: .day, value: days, to: today) {
+            return calendar.dateComponents([.year, .month, .day], from: day)
+        }
+        for style in [DateFormatter.Style.medium, .short, .long, .full] {
+            if let date = formatter(calendar: calendar, locale: locale, date: style, time: .none).date(from: shown) {
+                return calendar.dateComponents([.year, .month, .day], from: date)
+            }
+        }
+        // No year shown ("Fri, Dec 12", "Dec 12"): this year's, or next year's once it has passed.
+        for template in ["EEEMMMd", "MMMd", "EEEEMMMMd", "MMMMd"] {
+            let parse = DateFormatter()
+            parse.calendar = calendar
+            parse.timeZone = calendar.timeZone
+            parse.locale = locale
+            parse.dateFormat = DateFormatter.dateFormat(fromTemplate: template, options: 0, locale: locale)
+            guard let date = parse.date(from: shown) else { continue }
+            var parts = calendar.dateComponents([.month, .day], from: date)
+            parts.year = calendar.component(.year, from: now)
+            if let thisYear = calendar.date(from: parts), thisYear < today { parts.year! += 1 }
+            return parts
+        }
+        return nil
+    }
+
+    /// The hour and minute the Time field shows; nil when it can't be read.
+    static func shownTime(_ text: String, calendar: Calendar, locale: Locale = .current) -> DateComponents? {
+        let shown = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let date = formatter(calendar: calendar, locale: locale, date: .none, time: .short).date(from: shown) else { return nil }
+        return calendar.dateComponents([.hour, .minute], from: date)
+    }
+
+    private static func formatter(calendar: Calendar, locale: Locale, date: DateFormatter.Style, time: DateFormatter.Style) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.locale = locale
+        formatter.dateStyle = date
+        formatter.timeStyle = time
+        return formatter
+    }
+
+    /// Whether what the fields show now is what was asked: the same day, and (when a time
+    /// was typed) the same hour and minute. Anything unread is a mismatch.
+    static func dueDateLanded(date: Date, setsTime: Bool, shownDate: String?, shownTime: String?, now: Date, calendar: Calendar, locale: Locale = .current) -> Bool {
+        guard let shownDate, let day = shownDay(shownDate, now: now, calendar: calendar, locale: locale),
+              day == calendar.dateComponents([.year, .month, .day], from: date) else { return false }
+        guard setsTime else { return true }
+        guard let shownTime, let time = RemindersKeys.shownTime(shownTime, calendar: calendar, locale: locale) else { return false }
+        return time == calendar.dateComponents([.hour, .minute], from: date)
+    }
+
+    /// How the toast says the due date: "Fri, Dec 12 at 2:00 PM", or "Fri, Dec 12" for a day.
+    static func describeDue(_ date: Date, setsTime: Bool, calendar: Calendar) -> String {
+        let full = SnoozeTime.describe(date, calendar: calendar)
+        return setsTime ? full : full.components(separatedBy: " at ")[0]
+    }
+
     enum TypedDueDateResult: Equatable {
         /// Set and read back; `focusBack`: the reminder list has the keyboard again.
         case set(String, focusBack: Bool)
@@ -208,6 +293,15 @@ enum RemindersKeys {
         case notSet(String)
         /// A step failed after a change; `undone`: Edit › Undo took it back.
         case halfDone(String, undone: Bool)
+    }
+
+    /// The keys.log line for a result: what happened, never the date.
+    static func logLine(_ result: TypedDueDateResult) -> String {
+        switch result {
+        case .set(_, let focusBack): "set\(focusBack ? "" : ", list doesn't have the keyboard")"
+        case .notSet(let reason): "not set: \(reason)"
+        case .halfDone(let what, let undone): "half done: \(what)\(undone ? ", undone" : ", not undone")"
+        }
     }
 
     /// The toast after a typed date: title and subtitle.

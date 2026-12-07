@@ -462,14 +462,114 @@ enum RemindersKeyActions {
     /// rule still holds then.
     static func askDueDate(_ list: AXUIElement) {
         guard let selected = selectedRows(list), !selected.isEmpty else { return say("Nothing selected", "Select a reminder first", image: "calendar") }
-        dueDatePrompt.show(onChoose: { _ in typedDueDateNotSet() }, onMenuPreset: { setDueDate($0) })
+        // A typed date is for the one reminder selected now, and only that row.
+        let rowAtOpen = selected.count == 1 ? selected[0] : nil
+        dueDatePrompt.show(onChoose: { date in setTypedDueDate(date, typed: dueDatePrompt.chosenText, row: rowAtOpen) },
+                           onMenuPreset: { setDueDate($0) })
     }
 
-    /// A typed time is understood but not set: the control that takes it hasn't been
-    /// seen yet (ROADMAP I6; needs Check Reminders with Show Info open).
-    static func typedDueDateNotSet() {
-        KeysLog.note("reminders: typed due date not set: no route yet")
-        say("Typed dates aren't set yet", "Pick ⌘1 to ⌘4", image: "calendar")
+    /// A typed date, through the reminder's QuickBar (Check Reminders look 9), with David's
+    /// OK (2026-12-07, via orc): only the selected reminder's Date and Time fields are set,
+    /// and focus is moved only to show the QuickBar and to give the list the keyboard back.
+    /// Order: the same row is checked; the cursor goes into the row's title so the QuickBar
+    /// shows; Date (and Time, when one was typed) are set and confirmed; both are read back;
+    /// the list gets the keyboard back; on a mismatch Edit › Undo is pressed only while it
+    /// reads "Undo Due Date Change" or "Undo Time Change". The cursor is in the title at
+    /// most `typedDueDateCap`. keys.log gets steps and times, never a value.
+    static func setTypedDueDate(_ date: Date, typed: String, row rowAtOpen: AXUIElement?) {
+        RemindersApp.running?.activate()
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
+            let result = await writeTypedDueDate(date, setsTime: RemindersKeys.typedTime(typed), rowAtOpen: rowAtOpen)
+            KeysLog.note("reminders: typed due date: \(RemindersKeys.logLine(result))")
+            let (title, subtitle) = RemindersKeys.typedDueDateToast(result)
+            say(title, subtitle, image: "calendar")
+        }
+    }
+
+    private static func writeTypedDueDate(_ date: Date, setsTime: Bool, rowAtOpen: AXUIElement?) async -> RemindersKeys.TypedDueDateResult {
+        let clock = ContinuousClock()
+        let started = clock.now
+        func step(_ name: String) { KeysLog.note("reminders: typed due date: \(name) at \(Int((clock.now - started) / .milliseconds(1))) ms") }
+        guard let list = listIfStillAllowed(), let selected = selectedRows(list) else { return .notSet("Reminders' list can't be read") }
+        let sameRow = rowAtOpen.map { row in selected.count == 1 && CFEqual(selected[0], row) } ?? false
+        if let refusal = RemindersKeys.typedDueDateRefusal(selected: selected.count, sameRow: sameRow) { return .notSet(refusal) }
+        guard let row = rowAtOpen, isReminderRow(row), let title = titleField(in: row) else { return .notSet("Select a reminder first") }
+
+        // The cursor goes into the title: from here until the list has the keyboard back,
+        // David's typing would go there.
+        let focused = AXUIElementSetAttributeValue(title, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        step("title focused (\(focused == .success ? "ok" : "AXError \(focused.rawValue)"))")
+        var dateField: AXUIElement?
+        while dateField == nil, clock.now - started < .milliseconds(500) {
+            try? await Task.sleep(for: .milliseconds(50))
+            dateField = element(withID: RemindersKeys.quickBarDateID, in: row, depth: 0)
+        }
+        guard let dateField else {
+            let back = giveListTheKeyboard(list)
+            step("no date field")
+            return back ? .notSet("Reminders' date bar didn't show") : .halfDone("Reminders' date bar didn't show; the cursor is still in the reminder", undone: false)
+        }
+        step("date field found")
+        var wrote = setAndConfirm(dateField, RemindersKeys.fieldDate(date, calendar: .current))
+        step("date \(wrote ? "set" : "not set")")
+        var timeField: AXUIElement?
+        if wrote, setsTime, clock.now - started < RemindersKeys.typedDueDateCap {
+            timeField = element(withID: RemindersKeys.quickBarTimeID, in: row, depth: 0).flatMap { group in
+                AXMenuNode.childElements(group).first { AXMenuNode.string($0, kAXRoleAttribute) == kAXTextFieldRole }
+            }
+            wrote = timeField.map { setAndConfirm($0, RemindersKeys.fieldTime(date, calendar: .current)) } ?? false
+            step("time \(wrote ? "set" : "not set")")
+        }
+        try? await Task.sleep(for: .milliseconds(100))
+        let landed = RemindersKeys.dueDateLanded(date: date, setsTime: setsTime,
+                                                 shownDate: AXMenuNode.string(dateField, kAXValueAttribute),
+                                                 shownTime: timeField.flatMap { AXMenuNode.string($0, kAXValueAttribute) },
+                                                 now: .now, calendar: .current)
+        step("read back \(landed ? "matches" : "doesn't match")")
+        let back = giveListTheKeyboard(list)
+        step(back ? "list has the keyboard" : "list doesn't have the keyboard")
+        if landed { return .set(RemindersKeys.describeDue(date, setsTime: setsTime, calendar: .current), focusBack: back) }
+        // Reminders names its undo only once editing has ended (looks 5 and 9: plain "Undo" while typing).
+        try? await Task.sleep(for: .milliseconds(150))
+        var undone = 0
+        while undone < 2, let undo = undoTitle(), RemindersKeys.dueDateUndoTitles.contains(undo), press(["Edit", undo]) {
+            undone += 1
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        step("undone \(undone)")
+        if undone > 0 { return .halfDone("Reminders didn't show the date typed", undone: true) }
+        return back ? .notSet("Reminders didn't take the date; check the reminder") : .halfDone("Reminders didn't take the date; the cursor is still in the reminder", undone: false)
+    }
+
+    /// Sets a QuickBar field's text and confirms it (AXConfirm, as Return would).
+    private static func setAndConfirm(_ field: AXUIElement, _ text: String) -> Bool {
+        AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, text as CFString) == .success
+            && AXUIElementPerformAction(field, kAXConfirmAction as CFString) == .success
+    }
+
+    /// Focus back on the reminder list; true when it has the keyboard again.
+    private static func giveListTheKeyboard(_ list: AXUIElement) -> Bool {
+        AXUIElementSetAttributeValue(list, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        guard let app = app(), let focused = AXMenuNode.element(app, kAXFocusedUIElementAttribute) else { return false }
+        return CFEqual(focused, list)
+    }
+
+    /// The reminder's title: the first text field of its TTRMRemindersListCellView (looks 1,
+    /// 3 and 9: id _NS:31).
+    static func titleField(in row: AXUIElement) -> AXUIElement? {
+        guard let cell = element(withID: "TTRMRemindersListCellView", in: row, depth: 0) else { return nil }
+        return AXMenuNode.childElements(cell).first { AXMenuNode.string($0, kAXRoleAttribute) == kAXTextFieldRole }
+    }
+
+    /// The element with Accessibility identifier `id` in `element`, 5 levels deep at most.
+    static func element(withID id: String, in element: AXUIElement, depth: Int) -> AXUIElement? {
+        if AXMenuNode.string(element, kAXIdentifierAttribute) == id { return element }
+        guard depth < 5 else { return nil }
+        for child in AXMenuNode.childElements(element) {
+            if let found = self.element(withID: id, in: child, depth: depth + 1) { return found }
+        }
+        return nil
     }
 
     /// After a choice in the prompt: Reminders gets the front back, then Edit › Mark Due

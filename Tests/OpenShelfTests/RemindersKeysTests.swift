@@ -389,6 +389,70 @@ struct RemindersKeysTests {
         #expect(RemindersKeys.typedDueDateToast(.halfDone("Time not set", undone: false)).0 == "Due Date only partly set")
     }
 
+    /// What is written into the QuickBar, and how what it shows afterwards is read back.
+    @Test func quickBarTextAndReadBack() {
+        let calendar = SnoozeTimeTests.calendar
+        let us = Locale(identifier: "en_US")
+        let now = SnoozeTimeTests.wednesday(10)
+        let friday2pm = SnoozeTime.parse("fri 2pm", now: now, calendar: calendar)!
+        #expect(RemindersKeys.fieldDate(friday2pm, calendar: calendar, locale: us) == "Nov 20, 2026")
+        let time = RemindersKeys.fieldTime(friday2pm, calendar: calendar, locale: us)
+        #expect(time.hasPrefix("2:00") && time.hasSuffix("PM"))
+
+        let friday = DateComponents(year: 2026, month: 11, day: 20)
+        #expect(RemindersKeys.shownDay("Nov 20, 2026", now: now, calendar: calendar, locale: us) == friday)
+        #expect(RemindersKeys.shownDay("11/20/26", now: now, calendar: calendar, locale: us) == friday)
+        #expect(RemindersKeys.shownDay("Fri, Nov 20", now: now, calendar: calendar, locale: us) == friday)
+        #expect(RemindersKeys.shownDay("Today", now: now, calendar: calendar, locale: us) == DateComponents(year: 2026, month: 11, day: 18))
+        #expect(RemindersKeys.shownDay("Tomorrow", now: now, calendar: calendar, locale: us) == DateComponents(year: 2026, month: 11, day: 19))
+        // A day already past this year, shown without a year, is next year's.
+        #expect(RemindersKeys.shownDay("Jan 5", now: now, calendar: calendar, locale: us) == DateComponents(year: 2027, month: 1, day: 5))
+        for unread in ["", "Date", "Someday", "Fri"] {
+            #expect(RemindersKeys.shownDay(unread, now: now, calendar: calendar, locale: us) == nil, "\(unread)")
+        }
+        #expect(RemindersKeys.shownTime(time, calendar: calendar, locale: us) == DateComponents(hour: 14, minute: 0))
+        #expect(RemindersKeys.shownTime("9:00 AM", calendar: calendar, locale: us) == DateComponents(hour: 9, minute: 0))
+        #expect(RemindersKeys.shownTime("later", calendar: calendar, locale: us) == nil)
+
+        func landed(_ date: String?, _ time: String?, setsTime: Bool) -> Bool {
+            RemindersKeys.dueDateLanded(date: friday2pm, setsTime: setsTime, shownDate: date, shownTime: time, now: now, calendar: calendar, locale: us)
+        }
+        #expect(landed("Fri, Nov 20", "2:00 PM", setsTime: true))
+        #expect(landed("Nov 20, 2026", nil, setsTime: false))
+        #expect(!landed("Nov 21, 2026", "2:00 PM", setsTime: true))
+        #expect(!landed("Fri, Nov 20", "3:00 PM", setsTime: true))
+        #expect(!landed("Fri, Nov 20", nil, setsTime: true))
+        #expect(!landed(nil, "2:00 PM", setsTime: true))
+        #expect(!landed("Date", nil, setsTime: false))
+
+        #expect(RemindersKeys.describeDue(friday2pm, setsTime: true, calendar: calendar) == "Fri, Nov 20 at 2:00 PM")
+        #expect(RemindersKeys.describeDue(friday2pm, setsTime: false, calendar: calendar) == "Fri, Nov 20")
+    }
+
+    @Test func typedDateLogLinesHoldNoDate() {
+        let results: [RemindersKeys.TypedDueDateResult] = [.set("Fri, Nov 20 at 2:00 PM", focusBack: true), .set("Fri, Nov 20", focusBack: false),
+                                                           .notSet("The selection changed"), .halfDone("Reminders didn't show the date typed", undone: true)]
+        for result in results {
+            let line = RemindersKeys.logLine(result)
+            #expect(!line.contains("Nov") && !line.contains("2:00"), "\(line)")
+        }
+        #expect(RemindersKeys.logLine(.set("x", focusBack: false)) == "set, list doesn't have the keyboard")
+    }
+
+    /// Return in the prompt hands back what was typed; a preset hands back nothing.
+    @Test func thePromptKeepsTheTypedText() {
+        let prompt = SnoozePrompt(title: "Due Date", menuPresets: RemindersKeys.duePresets, closesWhenLeft: true)
+        prompt.calendar = SnoozeTimeTests.calendar
+        prompt.now = { SnoozeTimeTests.wednesday(10) }
+        var typed: [String] = []
+        prompt.prepare(onChoose: { _ in typed.append(prompt.chosenText) }, onMenuPreset: { _ in typed.append(prompt.chosenText) })
+        prompt.promptField.stringValue = "fri 2pm"
+        _ = prompt.control(prompt.promptField, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        prompt.prepare(onChoose: { _ in typed.append(prompt.chosenText) }, onMenuPreset: { _ in typed.append(prompt.chosenText) })
+        prompt.choosePreset(0)
+        #expect(typed == ["fri 2pm", ""])
+    }
+
     @Test func controlNAndPAreJAndK() {
         let calls = Calls()
         #expect(takes(Self.key("\u{0E}", flags: .maskControl), focus: Self.inList, calls: calls))
