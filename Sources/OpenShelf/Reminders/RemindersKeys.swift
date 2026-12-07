@@ -207,6 +207,9 @@ enum RemindersKeys {
     static let quickBarTimeID = "RemindersList.QuickBar.ID.Time"
     /// The longest the cursor may stay in the reminder's title (where David's typing would
     /// go): past it, nothing more is written and the list gets the keyboard back.
+    /// How long the row is read again for, after the list has the keyboard back: the save
+    /// and the redraw land late.
+    static let typedDueDateReadBack: Duration = .milliseconds(1500)
     static let typedDueDateCap: Duration = .milliseconds(1500)
 
     /// The text written into the Date field: the medium date style in David's locale
