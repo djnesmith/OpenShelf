@@ -363,6 +363,32 @@ struct RemindersKeysTests {
         #expect(calls.actions.isEmpty && calls.escapes.isEmpty)
     }
 
+    @Test func aTimeIsTypedOnlyWhenOneIsNamed() {
+        for text in ["fri 2pm", "Dec 3 9:30", "14:30", "noon", "tonight", "tomorrow morning", "this afternoon", "5", "2h", "in 3 hours", "two hours", "45 min from now"] {
+            #expect(RemindersKeys.typedTime(text), "\(text)")
+        }
+        for text in ["fri", "tomorrow", "dec 3", "12/3", "3d", "2w", "next week", "in two days", "monday after next", "end of month", "1 month", ""] {
+            #expect(!RemindersKeys.typedTime(text), "\(text)")
+        }
+    }
+
+    @Test func aTypedDateNeedsOneReminderAndTheSameRow() {
+        #expect(RemindersKeys.typedDueDateRefusal(selected: 1, sameRow: true) == nil)
+        #expect(RemindersKeys.typedDueDateRefusal(selected: 0, sameRow: true) == "Select a reminder first")
+        #expect(RemindersKeys.typedDueDateRefusal(selected: 2, sameRow: true) == "One reminder at a time for a typed date")
+        #expect(RemindersKeys.typedDueDateRefusal(selected: 1, sameRow: false) == "The selection changed")
+        #expect(RemindersKeys.dueDateUndoTitles == ["Undo Due Date Change", "Undo Time Change"])
+        #expect(RemindersKeys.dueDateUndoTitles.allSatisfy { RemindersCheckText.undoActions.contains(String($0.dropFirst("Undo ".count))) })
+    }
+
+    @Test func typedDateToastsSayWhatHappened() {
+        #expect(RemindersKeys.typedDueDateToast(.set("Fri, Dec 12 at 2:00 PM", focusBack: true)) == ("Due Date: Fri, Dec 12 at 2:00 PM", nil))
+        #expect(RemindersKeys.typedDueDateToast(.set("Fri, Dec 12", focusBack: false)).1?.contains("cursor is still in the reminder") == true)
+        #expect(RemindersKeys.typedDueDateToast(.notSet("The selection changed")) == ("Due Date not set", "The selection changed"))
+        #expect(RemindersKeys.typedDueDateToast(.halfDone("Time not set", undone: true)) == ("Due Date not set", "Time not set; undone"))
+        #expect(RemindersKeys.typedDueDateToast(.halfDone("Time not set", undone: false)).0 == "Due Date only partly set")
+    }
+
     @Test func controlNAndPAreJAndK() {
         let calls = Calls()
         #expect(takes(Self.key("\u{0E}", flags: .maskControl), focus: Self.inList, calls: calls))

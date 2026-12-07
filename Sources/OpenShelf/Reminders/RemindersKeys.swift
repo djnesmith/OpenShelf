@@ -172,6 +172,55 @@ enum RemindersKeys {
         return focus.isSidebar ? .focusList : .pass
     }
 
+    // MARK: b with a typed date (the QuickBar route; the write waits for look E)
+
+    /// Whether the typed text names a time of day: a clock time ("2pm", "14:30", "noon"),
+    /// a part of the day ("tonight", "tomorrow morning"), or minutes or hours from now
+    /// ("5", "2h", "in 3 hours"). Otherwise the due date is the day alone (all-day), as
+    /// Edit › Mark Due Date As › Tomorrow sets it; Mail's parser fills in 7am, which is
+    /// dropped then.
+    static func typedTime(_ text: String) -> Bool {
+        let typed = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let clock = #"\d\s*(am|pm)\b|\d:\d|\bnoon\b|\bmidnight\b|\bmorning\b|\bafternoon\b|\bevening\b|\btonight\b"#
+        if typed.range(of: clock, options: .regularExpression) != nil { return true }
+        let hoursOrMinutes = #"^(in )?(\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten)\s*(m|min|mins|minute|minutes|h|hr|hrs|hour|hours)?( from now)?$"#
+        return typed.range(of: hoursOrMinutes, options: .regularExpression) != nil
+    }
+
+    /// Why a typed due date isn't set, or nil to go on: exactly one reminder selected, the
+    /// same row as when the prompt opened.
+    static func typedDueDateRefusal(selected: Int, sameRow: Bool) -> String? {
+        guard selected > 0 else { return "Select a reminder first" }
+        guard selected == 1 else { return "One reminder at a time for a typed date" }
+        guard sameRow else { return "The selection changed" }
+        return nil
+    }
+
+    /// Reminders' undo names for a due date or time change (RemindersUICore
+    /// DUE_DATE_CHANGE_UNDO_ACTION, DUE_DATE_TIME_CHANGE_UNDO_ACTION): the only Undo pressed
+    /// after a half-done typed date.
+    static let dueDateUndoTitles: Set<String> = ["Undo Due Date Change", "Undo Time Change"]
+
+    enum TypedDueDateResult: Equatable {
+        /// Set and read back; `focusBack`: the reminder list has the keyboard again.
+        case set(String, focusBack: Bool)
+        /// Nothing in Reminders changed.
+        case notSet(String)
+        /// A step failed after a change; `undone`: Edit › Undo took it back.
+        case halfDone(String, undone: Bool)
+    }
+
+    /// The toast after a typed date: title and subtitle.
+    static func typedDueDateToast(_ result: TypedDueDateResult) -> (String, String?) {
+        switch result {
+        case .set(let when, focusBack: true): ("Due Date: \(when)", nil)
+        case .set(let when, focusBack: false): ("Due Date: \(when)", "The cursor is still in the reminder: click the list before typing keys")
+        case .notSet(let reason): ("Due Date not set", reason)
+        case .halfDone(let what, undone: true): ("Due Date not set", "\(what); undone")
+        case .halfDone(let what, undone: false): ("Due Date only partly set", "\(what); check the reminder (⌘Z may undo it)")
+        }
+    }
+
     // MARK: v, l and g l
 
     /// The lists a picker offers, from menu item or sidebar titles: no blanks, each once.
