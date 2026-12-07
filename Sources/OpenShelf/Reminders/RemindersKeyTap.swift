@@ -548,10 +548,23 @@ enum RemindersKeyActions {
             // after the date was confirmed). Looked for up to the cap, in the cell being
             // edited and in the row.
             if setsTime, timeBefore == nil, run.writes == 1, !run.dialog {
-                var field: AXUIElement?
-                while field == nil, inTime() {
-                    field = editingCell(app).flatMap(timeField) ?? timeField(in: row)
-                    if field == nil { try? await Task.sleep(for: .milliseconds(50)) }
+                // Look 10 (2026-12-07): once a date is set, QuickBar.ID.Time is there but
+                // empty, with no text field in it, until the reminder has a time. Focus on it
+                // opens its text field; read back before anything is written.
+                var box: AXUIElement?
+                while box == nil, inTime() {
+                    box = editingCell(app).flatMap(timeBox) ?? timeBox(in: row)
+                    if box == nil { try? await Task.sleep(for: .milliseconds(50)) }
+                }
+                var field = box.flatMap(textField)
+                if let box, field == nil, inTime() {
+                    AXUIElementSetMessagingTimeout(box, 0.1)
+                    let focus = AXUIElementSetAttributeValue(box, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                    while field == nil, inTime() {
+                        try? await Task.sleep(for: .milliseconds(50))
+                        field = textField(in: box)
+                    }
+                    step("time box: focus \(code(focus)), text field \(field == nil ? "didn't open" : "open")")
                 }
                 run.noTimeField = field == nil
                 if let field, inTime() {
@@ -622,11 +635,18 @@ enum RemindersKeyActions {
     }
 
     /// The QuickBar's Time text field: the text field inside RemindersList.QuickBar.ID.Time
-    /// (look 9), or nil when Reminders shows none.
+    /// (look 9), or nil when the reminder has no time yet (look 10: the box is empty).
     private static func timeField(in cell: AXUIElement) -> AXUIElement? {
-        element(withID: RemindersKeys.quickBarTimeID, in: cell, depth: 0).flatMap { group in
-            AXMenuNode.childElements(group).first { AXMenuNode.string($0, kAXRoleAttribute) == kAXTextFieldRole }
-        }
+        timeBox(in: cell).flatMap(textField)
+    }
+
+    /// RemindersList.QuickBar.ID.Time, with or without a text field in it.
+    private static func timeBox(in cell: AXUIElement) -> AXUIElement? {
+        element(withID: RemindersKeys.quickBarTimeID, in: cell, depth: 0)
+    }
+
+    private static func textField(in box: AXUIElement) -> AXUIElement? {
+        AXMenuNode.childElements(box).first { AXMenuNode.string($0, kAXRoleAttribute) == kAXTextFieldRole }
     }
 
     /// The TTRMRemindersListCellView holding the app's focused element (the reminder being
