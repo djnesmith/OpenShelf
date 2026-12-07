@@ -158,7 +158,10 @@ final class SnoozePrompt: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         onChoose?(date)
     }
 
-    func windowWillClose(_ notification: Notification) { onChoose = nil }
+    func windowWillClose(_ notification: Notification) {
+        onChoose = nil
+        onMenuPreset = nil
+    }
 
     func windowDidResignKey(_ notification: Notification) {
         if closesWhenLeft { close() }

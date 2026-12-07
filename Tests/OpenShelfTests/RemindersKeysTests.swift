@@ -148,7 +148,9 @@ struct RemindersKeysTests {
         #expect(RemindersKeys.complete == ["Edit", "Mark as Completed"])
         #expect(RemindersKeys.delete == ["Edit", "Delete"])
         #expect(RemindersKeys.duePresets.map { RemindersKeys.dueDateMenu + [$0] }.allSatisfy { $0.count == 3 })
-        // Every title is one Check Reminders found in Reminders 7.0's menu bar.
+        // Every title is Reminders' own: from its menu bar in Check Reminders, or (Show
+        // Reminder Info, Unflag, Remove Urgent Alarm(s), Assigned to Me) from RemindersUICore's
+        // strings, not yet seen by name in a look.
         let paths = [RemindersKeys.complete, RemindersKeys.delete, RemindersKeys.newReminder, RemindersKeys.dueDateMenu, RemindersKeys.duePresets,
                      [RemindersKeys.clearDue], RemindersKeys.goToMenu, RemindersKeys.priorityMenu, RemindersKeys.listMenu, RemindersKeys.addTag,
                      RemindersKeys.indent, RemindersKeys.outdent, RemindersKeys.search, RemindersKeys.selectAll, RemindersKeys.info]
@@ -269,6 +271,82 @@ struct RemindersKeysTests {
         #expect(!takes(Self.key("g")))
         #expect(!takes(Self.key("t")))
         #expect(calls.actions == [.goTo("Today"), .selectNone, .goTo("Assigned to Me"), .next])
+    }
+
+    /// A held c makes one reminder: its repeats are taken even after focus has moved to the
+    /// new title, so they aren't typed there.
+    @Test func repeatsOfATakenKeyAreTakenAfterFocusMoves() {
+        let tap = RemindersKeyTap()
+        let calls = Calls()
+        var focus: RemindersKeys.Focus? = Self.inList
+        func takes(_ event: CGEvent) -> Bool {
+            tap.takes(type: .keyDown, event: event, ownPanelHasKeyboard: false, helpIsOpen: false, closeHelp: {},
+                      focus: { focus }, perform: { calls.actions.append($0) }, escape: { _ in })
+        }
+        let held = Self.key("c")
+        held.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        #expect(takes(Self.key("c")))
+        focus?.role = "AXTextField"
+        #expect(takes(held))
+        #expect(takes(held))
+        // A new press while typing is typed.
+        #expect(!takes(Self.key("c")))
+        #expect(!takes(held))
+        // A held j while typing is typed too.
+        let heldJ = Self.key("j")
+        heldJ.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        focus = Self.inList
+        #expect(takes(Self.key("j")))
+        focus?.role = "AXTextField"
+        #expect(!takes(heldJ))
+        #expect(calls.actions == [.newReminder, .next])
+    }
+
+    @Test func togglesPressWhicheverTitleIsThere() {
+        typealias Item = MailMenuTests.FakeItem
+        let flagged: [MenuNode] = [Item("Edit", [Item("Unflag"), Item("Remove Urgent Alarm")])]
+        let plain: [MenuNode] = [Item("Edit", [Item("Flag"), Item("Mark as Urgent")])]
+        #expect(RemindersKeyActions.firstPresent(RemindersKeys.flagToggle, in: flagged) == ["Edit", "Unflag"])
+        #expect(RemindersKeyActions.firstPresent(RemindersKeys.urgentToggle, in: flagged) == ["Edit", "Remove Urgent Alarm"])
+        #expect(RemindersKeyActions.firstPresent(RemindersKeys.flagToggle, in: plain) == ["Edit", "Flag"])
+        #expect(RemindersKeyActions.firstPresent(RemindersKeys.urgentToggle, in: plain) == ["Edit", "Mark as Urgent"])
+        #expect(RemindersKeyActions.firstPresent(RemindersKeys.flagToggle, in: []) == ["Edit", "Flag"])
+    }
+
+    @Test func aListNameShownTwiceIsNeverPressed() {
+        #expect(RemindersKeys.isRepeated("Reminders", in: ["Reminders", "Work", "Reminders"]))
+        #expect(!RemindersKeys.isRepeated("Work", in: ["Reminders", "Work", "Reminders"]))
+    }
+
+    /// The Reminders prompt and picker close when Reminders is clicked; Mail's don't.
+    @Test func onlyRemindersPanelsCloseWhenLeft() {
+        let note = Notification(name: NSWindow.didResignKeyNotification)
+        var picked: [String] = []
+        let prompt = SnoozePrompt(title: "Due Date", menuPresets: RemindersKeys.duePresets, closesWhenLeft: true)
+        prompt.prepare(onChoose: { _ in }, onMenuPreset: { picked.append($0) })
+        prompt.windowDidResignKey(note)
+        prompt.choosePreset(0)
+        #expect(picked.isEmpty)
+
+        var chosen: [Date] = []
+        let mail = SnoozePrompt()
+        mail.prepare { chosen.append($0) }
+        mail.windowDidResignKey(note)
+        mail.choosePreset(0)
+        #expect(chosen.count == 1)
+
+        let picker = MailboxPicker(closesWhenLeft: true)
+        let mailPicker = MailboxPicker()
+        var filed: [String] = []
+        mailPicker.prepare(mailboxes: [RemindersKeys.pickerRow("Work")], recent: []) { filed.append($0.path) }
+        mailPicker.windowDidResignKey(note)
+        _ = mailPicker.control(mailPicker.pickerField, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        #expect(filed == ["Work"])
+        var left: [String] = []
+        picker.prepare(mailboxes: [RemindersKeys.pickerRow("Work")], recent: []) { left.append($0.path) }
+        picker.windowDidResignKey(note)
+        _ = picker.control(picker.pickerField, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        #expect(left.isEmpty)
     }
 
     @Test func controlNAndPAreJAndK() {

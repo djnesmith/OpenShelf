@@ -87,7 +87,8 @@ enum RemindersKeys {
     static let search = ["Edit", "Search"]
     static let selectAll = ["Edit", "Select All"]
     /// File's ⌘I item: 18 characters and on with a reminder selected (looks 1, 2, 5, 6);
-    /// RemindersUICore's only 18-character "Show … Info" for a reminder.
+    /// RemindersUICore's only 18-character "Show … Info" for a reminder. Not yet seen by
+    /// name.
     static let info = ["File", "Show Reminder Info"]
     /// Toggles: each item's other title once it is set (RemindersUICore Localizable.strings
     /// "Unflag", "Remove Urgent Alarm", "Remove Urgent Alarms"). The first one there is
@@ -173,11 +174,17 @@ enum RemindersKeys {
 
     // MARK: v, l and g l
 
-    /// The lists a picker offers, from menu item or sidebar titles: no blanks, each once, in
-    /// Reminders' order.
+    /// The lists a picker offers, from menu item or sidebar titles: no blanks, each once.
+    /// The picker sorts them by name.
     static func listNames(_ titles: [String]) -> [String] {
         var seen: Set<String> = []
         return titles.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty && seen.insert($0).inserted }
+    }
+
+    /// Whether `name` is among `titles` more than once: such a list can't be told apart by
+    /// its title, so it is never pressed.
+    static func isRepeated(_ name: String, in titles: [String]) -> Bool {
+        titles.filter { $0 == name }.count > 1
     }
 
     /// A list as the picker's row: the name is the whole path, its slashes escaped, so a

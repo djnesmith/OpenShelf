@@ -16,6 +16,9 @@ final class RemindersKeyTap {
     /// A g or * waiting for its second key.
     private var pending: Character?
     private var pendingSince = Date.distantPast
+    /// The last key taken: its repeats are taken too, even once focus has moved (a held c
+    /// would otherwise type into the new reminder's title).
+    private var heldKey: Character?
 
     static var isEnabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
 
@@ -88,6 +91,11 @@ final class RemindersKeyTap {
             // Caps Lock counts as a modifier: it would make b into ⇧B.
             if !flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskSecondaryFn, .maskAlphaShift]).isEmpty { modifiers.insert(.other) }
         }
+        // A held key that was taken stays taken, wherever focus went after its first press
+        // (a held b would type into the Due Date prompt, a held c into the new title).
+        let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+        if !isRepeat { heldKey = nil }
+        if isRepeat, key == heldKey, !(RemindersKeys.single[key].map(RemindersKeys.repeats) ?? false) { return true }
         // One of OpenShelf's own panels (the Due Date prompt) has the keyboard: every key is
         // typed there.
         if ownPanelHasKeyboard, !helpIsOpen { return false }
@@ -97,7 +105,6 @@ final class RemindersKeyTap {
             closeHelp()
             return RemindersKeys.refusal(focus(), modifiers: modifiers) == nil
         }
-        let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
         if Date().timeIntervalSince(pendingSince) > RemindersKeys.prefixTimeout { pending = nil }
         if key == RemindersKeys.escape {
             pending = nil
@@ -122,10 +129,12 @@ final class RemindersKeyTap {
             guard !isRepeat else { return true }
             pending = prefix
             pendingSince = Date()
+            heldKey = key
             return true
         case .act(let action):
             // A held key: its repeats are taken and do nothing, except j and k.
             if isRepeat, !RemindersKeys.repeats(action) { return true }
+            heldKey = key
             perform(action)
             return true
         }
@@ -354,21 +363,22 @@ enum RemindersKeyActions {
     }
 
     /// Reminders' menu item at `path` when it is there and on; else a toast says why.
-    static func enabledItem(_ path: [String]) -> MenuNode? {
-        let name = path.joined(separator: " › ")
+    static func enabledItem(_ path: [String], label: String? = nil) -> MenuNode? {
+        let name = label ?? path.joined(separator: " › ")
         guard let bar = menuBar() else { return notPressed(name, "Reminders' menus can't be read") }
         guard let item = MailMenu.find(path, in: bar) else { return notPressed(name, "no \(name) in Reminders' menu") }
-        guard item.isEnabled else { return notPressed(name, "\(path.last ?? name) is off here") }
+        guard item.isEnabled else { return notPressed(name, "\(label == nil ? path.last ?? name : name) is off here") }
         return item
     }
 
-    /// Presses Reminders' menu item at `path`, once.
+    /// Presses Reminders' menu item at `path`, once. `label` stands for the path in logs
+    /// and toasts when its last title is a list's name.
     @discardableResult
-    static func press(_ path: [String]) -> Bool {
-        guard let item = enabledItem(path) else { return false }
-        let name = path.joined(separator: " › ")
+    static func press(_ path: [String], label: String? = nil) -> Bool {
+        guard let item = enabledItem(path, label: label) else { return false }
+        let name = label ?? path.joined(separator: " › ")
         guard item.press() else {
-            _ = notPressed(name, "\(path.last ?? name) didn't respond")
+            _ = notPressed(name, "\(label == nil ? path.last ?? name : name) didn't respond")
             return false
         }
         KeysLog.note("reminders: menu \(name): pressed")
@@ -380,8 +390,13 @@ enum RemindersKeyActions {
     @discardableResult
     static func pressFirst(_ paths: [[String]]) -> Bool {
         guard let bar = menuBar() else { return notPressed(paths[0].joined(separator: " › "), "Reminders' menus can't be read") != nil }
-        let path = paths.first { MailMenu.find($0, in: bar) != nil } ?? paths[0]
-        return press(path)
+        return press(firstPresent(paths, in: bar))
+    }
+
+    /// The first of `paths` that `bar` has; the first path when none is there (its press then
+    /// says it's missing).
+    static func firstPresent(_ paths: [[String]], in bar: [MenuNode]) -> [String] {
+        paths.first { MailMenu.find($0, in: bar) != nil } ?? paths[0]
     }
 
     private static func notPressed(_ name: String, _ reason: String) -> MenuNode? {
@@ -478,10 +493,16 @@ enum RemindersKeyActions {
 
     /// Opens the list picker on `names`; the chosen name comes back after Reminders has the
     /// front again.
-    static func pickList(_ names: [String], then act: @escaping (String) -> Void) {
+    /// `titles` are every title read, so a list whose name shows twice (two accounts, or a
+    /// header) is refused rather than guessed.
+    static func pickList(_ titles: [String], then act: @escaping (String) -> Void) {
+        let names = RemindersKeys.listNames(titles)
         let rows = names.map(RemindersKeys.pickerRow)
         listPicker.show(mailboxes: rows, recent: []) { chosen in
             guard let index = rows.firstIndex(of: chosen) else { return }
+            guard !RemindersKeys.isRepeated(names[index], in: titles) else {
+                return say("Not done", "Two lists have that name: use Reminders' own menu", image: "list.bullet")
+            }
             RemindersApp.running?.activate()
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(250))
@@ -496,13 +517,15 @@ enum RemindersKeyActions {
         guard let bar = menuBar(), let menu = MailMenu.find(RemindersKeys.listMenu, in: bar), menu.isEnabled else {
             return say("Can't move", "Edit › List is off here", image: "list.bullet")
         }
-        let names = RemindersKeys.listNames(menu.children.filter(\.isEnabled).map(\.title))
-        guard !names.isEmpty else { return say("Can't move", "Edit › List has no lists", image: "list.bullet") }
-        pickList(names) { name in
+        let titles = menu.children.map(\.title)
+        guard !RemindersKeys.listNames(menu.children.filter(\.isEnabled).map(\.title)).isEmpty else {
+            return say("Can't move", "Edit › List has no lists", image: "list.bullet")
+        }
+        pickList(titles) { name in
             guard let list = listIfStillAllowed(), let selected = selectedRows(list), !selected.isEmpty else {
                 return say("Not moved", "Select a reminder first", image: "list.bullet")
             }
-            press(RemindersKeys.listMenu + [name])
+            press(RemindersKeys.listMenu + [name], label: "Edit › List › the chosen list")
         }
     }
 
@@ -511,10 +534,11 @@ enum RemindersKeyActions {
         guard let shown = sidebarRows() else {
             return say("Can't go to a list", "Reminders' sidebar can't be read", image: "list.bullet")
         }
-        let names = RemindersKeys.listNames(shown.rows.compactMap(sidebarName))
-        guard !names.isEmpty else { return say("Can't go to a list", "The sidebar shows no lists", image: "list.bullet") }
-        pickList(names) { name in
-            guard let (sidebar, rows) = sidebarRows(), let row = rows.first(where: { sidebarName($0) == name }) else {
+        let titles = shown.rows.compactMap(sidebarName)
+        guard !RemindersKeys.listNames(titles).isEmpty else { return say("Can't go to a list", "The sidebar shows no lists", image: "list.bullet") }
+        pickList(titles) { name in
+            guard listIfStillAllowed() != nil, let (sidebar, rows) = sidebarRows(),
+                  let row = rows.first(where: { sidebarName($0) == name }) else {
                 return say("Didn't go to the list", "It's no longer in the sidebar", image: "list.bullet")
             }
             let result = AXUIElementSetAttributeValue(sidebar, kAXSelectedRowsAttribute as CFString, [row] as CFArray)
