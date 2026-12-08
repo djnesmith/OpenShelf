@@ -509,11 +509,94 @@ enum RemindersKeys {
         return .undone(describeDue(old, calendar: calendar))
     }
 
-    /// Whether ⇧B's clear is on Reminders' own Undo: Edit's Undo is on after the press and
-    /// reads "Undo Due Date Change" (seen after a clear, 2026-12-08 keys.log), or is new.
-    /// An older, other "Undo …" left on doesn't count.
-    static func clearIsUndoable(before: String?, after: String?) -> Bool {
-        after == "Undo Due Date Change" || (after != nil && after != before)
+    /// Reminders' Undo title after ⇧B's clear (keys.log, 2026-12-08: pressed at 9:54:55 ET,
+    /// 1 s after a clear).
+    static let clearUndoTitle = "Undo Due Date Change"
+
+    /// ⇧B's clear, for u: kept in memory from the clear until u, a key that changes
+    /// something, or `dueDateUndoWindow`.
+    struct ClearUndo: Equatable {
+        /// Edit's Undo title just before the clear.
+        var before: String?
+        var at: Date
+        /// `RemindersKeyActions.changingKeys` at the clear: a watch for an older ⇧B stops.
+        var keys: Int
+        /// Undo has shown the clear.
+        var shown = false
+        /// A u came before it showed: Undo is pressed once it does.
+        var undoWaiting = false
+    }
+
+    /// Whether u still acts on ⇧B's clear: within the window, as a typed date.
+    static func clearUndoLive(_ clear: ClearUndo?, now: Date) -> Bool {
+        guard let clear else { return false }
+        let since = now.timeIntervalSince(clear.at)
+        return since >= 0 && since < dueDateUndoWindow
+    }
+
+    enum ClearCheck: Equatable {
+        /// Reminders' Undo doesn't show the clear yet: look again.
+        case wait
+        case undoable
+        case notUndoable
+    }
+
+    /// How long ⇧B watches Reminders' Undo for the clear. Reminders renames it late: still
+    /// the old title 250 ms after the clear, the clear's title by about 1 s (keys.log).
+    static let clearCheckLimit: TimeInterval = 2
+    /// When Undo already read the clear's title before it (an earlier date change), its
+    /// title can't show the clear arriving: it counts only after this long.
+    static let clearSettle: TimeInterval = 1.2
+
+    /// One look at Edit's Undo after ⇧B, `waited` seconds after the clear: undoable once
+    /// it reads the clear's title (new, or the same as before after `clearSettle`) or any
+    /// new title (the hint only; u presses only the clear's title).
+    static func clearCheck(before: String?, after: String?, waited: TimeInterval) -> ClearCheck {
+        if let after, after != before { return .undoable }
+        if after == clearUndoTitle, waited >= clearSettle { return .undoable }
+        return waited >= clearCheckLimit ? .notUndoable : .wait
+    }
+
+    enum ClearOutcome: Equatable {
+        /// The toast; `hint` is "Type u to undo".
+        case toast(hint: Bool)
+        /// u came during the watch and the clear is on Undo: press it.
+        case pressUndo
+        /// u came during the watch and the clear never showed: Undo isn't pressed.
+        case undoNotPressed
+    }
+
+    /// What ⇧B's watch does once `clearCheck` has decided.
+    static func clearOutcome(_ check: ClearCheck, undoRequested: Bool) -> ClearOutcome {
+        guard undoRequested else { return .toast(hint: check == .undoable) }
+        return check == .undoable ? .pressUndo : .undoNotPressed
+    }
+
+    /// Whether u may press Undo for ⇧B's clear now: only when it reads the clear's title,
+    /// so another change (typing, a click) is never undone in its place.
+    static func clearUndoRefusal(undoTitle: String?) -> String? {
+        undoTitle == clearUndoTitle ? nil : "Reminders' Undo shows another change"
+    }
+
+    enum UndoPlan: Equatable {
+        /// A typed date is still being written: say to wait.
+        case waitForTypedDate
+        /// ⇧B's clear hasn't shown on Undo yet: press it once it does.
+        case afterClear
+        /// ⇧B's clear is on Undo: press it.
+        case clearUndo
+        /// Put a typed date's old date back.
+        case typedDate(DueDateUndo)
+        /// Reminders' own Edit › Undo; `windowOver` when a typed date's minute ran out.
+        case remindersUndo(windowOver: Bool)
+    }
+
+    /// What u and z do, first rule that applies.
+    static func undoPlan(settingDueDate: Bool, clear: ClearUndo?, typed: DueDateUndo?, now: Date) -> UndoPlan {
+        if settingDueDate { return .waitForTypedDate }
+        if let clear, clearUndoLive(clear, now: now) { return clear.shown ? .clearUndo : .afterClear }
+        guard let typed else { return .remindersUndo(windowOver: false) }
+        return undoesDueDate(typed, now: now) ? .typedDate(typed) : .remindersUndo(windowOver: true)
     }
 
     /// How the toast says a due date: "Fri, Dec 12 at 2:00 PM", "Fri, Dec 12", or "no date".
