@@ -548,12 +548,11 @@ enum RemindersKeys {
     /// title can't show the clear arriving: it counts only after this long.
     static let clearSettle: TimeInterval = 1.2
 
-    /// One look at Edit's Undo after ⇧B, `waited` seconds after the clear: undoable once
-    /// it reads the clear's title (new, or the same as before after `clearSettle`) or any
-    /// new title (the hint only; u presses only the clear's title).
+    /// One look at Edit's Undo after ⇧B, `waited` seconds after the clear: undoable once it
+    /// reads the clear's title, new or (when it read that before the clear) after
+    /// `clearSettle`. Any other title is never the clear: the hint and u agree.
     static func clearCheck(before: String?, after: String?, waited: TimeInterval) -> ClearCheck {
-        if let after, after != before { return .undoable }
-        if after == clearUndoTitle, waited >= clearSettle { return .undoable }
+        if after == clearUndoTitle, before != clearUndoTitle || waited >= clearSettle { return .undoable }
         return waited >= clearCheckLimit ? .notUndoable : .wait
     }
 

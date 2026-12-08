@@ -688,9 +688,12 @@ struct RemindersKeysTests {
         #expect(RemindersKeys.clearCheck(before: old, after: nil, waited: 1.9) == .wait)
         #expect(RemindersKeys.clearCheck(before: old, after: old, waited: 2) == .notUndoable)
         #expect(RemindersKeys.clearCheck(before: nil, after: nil, waited: 2) == .notUndoable)
-        // A new title: undoable as soon as it shows (the hint; u also needs the clear's title).
+        // The clear's title, new: undoable as soon as it shows.
         #expect(RemindersKeys.clearCheck(before: old, after: clearTitle, waited: 0.1) == .undoable)
-        #expect(RemindersKeys.clearCheck(before: nil, after: "Undo Something", waited: 0.1) == .undoable)
+        #expect(RemindersKeys.clearCheck(before: nil, after: clearTitle, waited: 0.1) == .undoable)
+        // Any other new title is never the clear: no hint, so the hint and u agree.
+        #expect(RemindersKeys.clearCheck(before: nil, after: "Undo Typing", waited: 0.1) == .wait)
+        #expect(RemindersKeys.clearCheck(before: old, after: "Undo Typing", waited: 2) == .notUndoable)
         // Undo already read the clear's title (an earlier date change): its title can't show
         // the clear arriving, so it counts only after the settle time.
         #expect(RemindersKeys.clearCheck(before: clearTitle, after: clearTitle, waited: 0.1) == .wait)
