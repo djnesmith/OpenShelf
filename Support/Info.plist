@@ -30,6 +30,8 @@
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>OpenShelf asks Finder which files are selected, so the keyboard shortcut can open a wheel for them, and asks Pages, Numbers or Keynote to save a copy of a file when you convert to their format. It never changes your files. With Mail, it asks which message is selected (its subject and id, never its text), so Send and Archive archives the message you answered.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>When you type a due date for the selected reminder, OpenShelf finds that reminder by its title and sets its date, and its time if you typed one. It changes nothing else.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>OpenShelf turns speech in your audio and video files into text and subtitles, on this Mac only.</string>
 	<key>NSHumanReadableCopyright</key>

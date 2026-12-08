@@ -6,5 +6,9 @@
 	     for its selection and Pages, Numbers and Keynote to export copies. -->
 	<key>com.apple.security.automation.apple-events</key>
 	<true/>
+	<!-- Hardened runtime blocks EventKit without this (it covers reminders too): b's typed
+	     due date sets the selected reminder's date. -->
+	<key>com.apple.security.personal-information.calendars</key>
+	<true/>
 </dict>
 </plist>
