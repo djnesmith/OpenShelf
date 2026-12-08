@@ -103,7 +103,9 @@ final class RemindersKeyTap {
         // nothing else) only where a Reminders key would be; typing still goes to Reminders.
         if helpIsOpen {
             closeHelp()
-            return RemindersKeys.refusal(focus(), modifiers: modifiers) == nil
+            let taken = RemindersKeys.refusal(focus(), modifiers: modifiers) == nil
+            if taken { RemindersKeyActions.endDueDateUndo() }
+            return taken
         }
         if Date().timeIntervalSince(pendingSince) > RemindersKeys.prefixTimeout { pending = nil }
         if key == RemindersKeys.escape {
@@ -111,6 +113,7 @@ final class RemindersKeyTap {
             guard !isRepeat else { return false }
             let plan = RemindersKeys.escapePlan(focus(), modifiers: modifiers)
             guard plan != .pass else { return false }
+            RemindersKeyActions.endDueDateUndo()
             escape(plan)
             return true
         }
@@ -152,6 +155,20 @@ enum RemindersKeyActions {
 
     /// A delete is being checked: another x does nothing until it is done.
     private(set) static var deleting = false
+
+    /// The last typed due date, for u and z: one level, with the row it was set on.
+    private static var dueDateUndo: (undo: RemindersKeys.DueDateUndo, row: AXUIElement)?
+    /// Keys OpenShelf acted on: a typed date keeps its undo only if none came while it was
+    /// being written.
+    private static var keysActedOn = 0
+    /// A typed date is being written: u waits for it rather than press Reminders' Undo.
+    private static var settingDueDate = false
+
+    /// Any key OpenShelf acts on but u and z ends a typed due date's undo window.
+    static func endDueDateUndo() {
+        dueDateUndo = nil
+        keysActedOn += 1
+    }
 
     static func app() -> AXUIElement? {
         guard let reminders = RemindersApp.running else { return nil }
@@ -270,6 +287,7 @@ enum RemindersKeyActions {
     }
 
     static func perform(_ action: RemindersKeys.Action) {
+        if action != .undo { endDueDateUndo() }
         if action == .showKeys {
             MailKeyHelp.reminders.show()
             return
@@ -286,7 +304,7 @@ enum RemindersKeyActions {
         case .complete: press(RemindersKeys.complete)
         case .delete: delete(list)
         case .dueDate: askDueDate(list)
-        case .clearDueDate: press(RemindersKeys.dueDateMenu + [RemindersKeys.clearDue])
+        case .clearDueDate: clearDueDate()
         case .newReminder: press(RemindersKeys.newReminder)
         case .undo: undo()
         case .showKeys: break
@@ -420,6 +438,13 @@ enum RemindersKeyActions {
         return MailKeys.undoIndex(in: titles).map { titles[$0] }
     }
 
+    /// Edit's Undo title when it is on; nil when it is off or missing.
+    static func enabledUndoTitle() -> String? {
+        guard let edit = menuBar()?.first(where: { $0.title == "Edit" }),
+              let index = MailKeys.undoIndex(in: edit.children.map(\.title)), edit.children[index].isEnabled else { return nil }
+        return edit.children[index].title
+    }
+
     private static func say(_ title: String, _ subtitle: String? = nil, image: String = "keyboard") {
         ToastController.shared.show(Toast(systemImage: image, title: title, subtitle: subtitle), for: .seconds(3))
     }
@@ -476,14 +501,19 @@ enum RemindersKeyActions {
     /// Order: the same row and title as when the prompt opened; the row not being edited;
     /// Reminders access; the one open reminder with that title (`RemindersKeys.matchSelected`);
     /// write; read back from a fresh store; on a mismatch the old date is put back and read
-    /// back too. Reminders' own Undo doesn't see this write. keys.log gets steps, never a
-    /// title or a date.
+    /// back too. Reminders' own Undo doesn't see this write; u does (`undo`). keys.log gets
+    /// steps, never a title or a date.
     static func setTypedDueDate(_ date: Date, typed: String, row rowAtOpen: AXUIElement?, title titleAtOpen: String?) {
         RemindersApp.running?.activate()
+        settingDueDate = true
+        let keysAtStart = keysActedOn
         Task { @MainActor in
+            defer { settingDueDate = false }
             try? await Task.sleep(for: .milliseconds(250))
             let setsTime = RemindersKeys.typedTime(typed)
             let result = await writeTypedDueDate(date, setsTime: setsTime, rowAtOpen: rowAtOpen, titleAtOpen: titleAtOpen)
+            // A key acted on while it was written ends its undo window at once.
+            if keysActedOn != keysAtStart { dueDateUndo = nil }
             KeysLog.note("reminders: typed due date: \(RemindersKeys.logLine(result))")
             let (title, subtitle) = RemindersKeys.typedDueDateToast(result)
             say(title, subtitle, image: "calendar")
@@ -495,15 +525,7 @@ enum RemindersKeyActions {
         // The same reminder as when the prompt opened, selected alone and not being edited:
         // checked now, and again after the access prompt (which can take a while).
         func stillSelected() -> RemindersKeys.TypedDueDateResult? {
-            guard let list = listIfStillAllowed(), let selected = selectedRows(list) else { return .notSet("Reminders' list can't be read") }
-            let row = rowAtOpen.flatMap { row in selected.count == 1 && CFEqual(selected[0], row) ? row : nil }
-            let title = row.flatMap(titleField).flatMap { AXMenuNode.string($0, kAXValueAttribute) }
-            let sameReminder = row != nil && titleAtOpen != nil && title == titleAtOpen
-            if let refusal = RemindersKeys.typedDueDateRefusal(selected: selected.count, sameRow: sameReminder) { return .notSet(refusal) }
-            guard let row, isReminderRow(row) else { return .notSet("Select a reminder first") }
-            // A row being edited shows the QuickBar in place of its due line (looks 9 and 10).
-            if element(withID: quickBarDateID, in: row, depth: 0) != nil { return .notSet("Finish editing the reminder first") }
-            return nil
+            selectionRefusal(row: rowAtOpen, title: titleAtOpen).map { .notSet($0) }
         }
         if let refused = stillSelected() { return refused }
         if let refusal = await RemindersDueDate.access() { return .notSet(refusal) }
@@ -532,7 +554,11 @@ enum RemindersKeyActions {
         let readBack = RemindersDueDate.freshDue(of: reminder)
         let landed = readBack.map { RemindersKeys.dueMatches($0, wanted) } == true
         step("saved; read back \(readBack == nil ? "unread" : landed ? "matches" : "differs")")
-        if landed { return .set(when) }
+        if landed {
+            dueDateUndo = (RemindersKeys.DueDateUndo(reminderID: reminder.calendarItemIdentifier, title: titleAtOpen,
+                                                     old: old, written: wanted, setAt: .now), row)
+            return .set(when)
+        }
 
         // A mismatch: the old date goes back, read back the same way.
         let what = readBack == nil ? "The new date couldn't be read back" : "Reminders kept another date"
@@ -543,6 +569,59 @@ enum RemindersKeyActions {
         let back = RemindersDueDate.freshDue(of: reminder).map { RemindersKeys.dueMatches($0, old) } == true
         step("restored; read back \(back ? "matches" : "differs")")
         return back ? .restored(what) : .mayHaveChanged(what)
+    }
+
+    /// Why `row` is not the one reminder selected now, with `title`, out of editing; nil
+    /// when it is.
+    private static func selectionRefusal(row rowAtOpen: AXUIElement?, title titleAtOpen: String?) -> String? {
+        guard let list = listIfStillAllowed(), let selected = selectedRows(list) else { return "Reminders' list can't be read" }
+        let row = rowAtOpen.flatMap { row in selected.count == 1 && CFEqual(selected[0], row) ? row : nil }
+        let title = row.flatMap(titleField).flatMap { AXMenuNode.string($0, kAXValueAttribute) }
+        let sameReminder = row != nil && titleAtOpen != nil && title == titleAtOpen
+        if let refusal = RemindersKeys.typedDueDateRefusal(selected: selected.count, sameRow: sameReminder) { return refusal }
+        guard let row, isReminderRow(row) else { return "Select a reminder first" }
+        // A row being edited shows the QuickBar in place of its due line (looks 9 and 10).
+        if element(withID: quickBarDateID, in: row, depth: 0) != nil { return "Finish editing the reminder first" }
+        return nil
+    }
+
+    /// u right after a typed due date: the old date put back through EventKit, only if the
+    /// reminder still has the date OpenShelf wrote; read back from a fresh store. Alarms are
+    /// never touched, by the set or by this.
+    private static func undoTypedDueDate(_ undo: RemindersKeys.DueDateUndo) {
+        Task { @MainActor in
+            let result = await restoreDueDate(undo)
+            KeysLog.note("reminders: typed due date: \(RemindersKeys.logLine(result))")
+            let (title, subtitle) = RemindersKeys.dueDateUndoToast(result)
+            say(title, subtitle, image: "calendar")
+        }
+    }
+
+    private static func restoreDueDate(_ undo: RemindersKeys.DueDateUndo) async -> RemindersKeys.DueDateUndoResult {
+        if let refusal = await RemindersDueDate.access() { return .notUndone(refusal) }
+        let reminder = RemindersDueDate.reminder(id: undo.reminderID)
+        let now = reminder.map(RemindersDueDate.candidate)
+        if let refusal = RemindersKeys.dueDateUndoRefusal(now, written: undo.written) {
+            return .notUndone(refusal)
+        }
+        guard let reminder else { return .notUndone("Reminders' data no longer has this reminder") }
+        let error = RemindersDueDate.save(reminder, due: undo.old)
+        let readBack = error == nil ? RemindersDueDate.freshDue(of: reminder) : nil
+        return RemindersKeys.undoResult(saveError: error, readBack: readBack, old: undo.old, calendar: .current)
+    }
+
+    /// ⇧B: Reminders' own Edit › Mark Due Date As › None, which Reminders' own Undo (u)
+    /// reverses. The toast says "Type u to undo" only when Edit's Undo is on after it with
+    /// a new title.
+    private static func clearDueDate() {
+        let before = enabledUndoTitle()
+        guard press(RemindersKeys.dueDateMenu + [RemindersKeys.clearDue]) else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
+            let undoable = RemindersKeys.clearIsUndoable(before: before, after: enabledUndoTitle())
+            KeysLog.note("reminders: clear due date: undo \(undoable ? "on" : "off")")
+            say("Due Date cleared", undoable ? "Type u to undo" : nil, image: "calendar")
+        }
     }
 
     /// The selected sidebar row's list name (TTRMAccountsLists cells); nil for a smart
@@ -676,8 +755,19 @@ enum RemindersKeyActions {
         return field(row, depth: 0)
     }
 
-    /// u and z: Edit's first item that is "Undo" or starts with "Undo ", when it is on.
+    /// u and z: right after a typed due date, its old date back (`undoTypedDueDate`);
+    /// otherwise Edit's first item that is "Undo" or starts with "Undo ", when it is on.
     static func undo() {
+        if settingDueDate { return say("Due Date is still being set", "Type u again when it is done", image: "calendar") }
+        if let last = dueDateUndo {
+            dueDateUndo = nil
+            let refusal = selectionRefusal(row: last.row, title: last.undo.title)
+            let rowLeft = listIfStillAllowed().flatMap(rows).map { !$0.contains { CFEqual($0, last.row) } } ?? false
+            if RemindersKeys.undoesDueDate(last.undo, now: .now, sameReminderSelected: refusal == nil, rowLeftList: rowLeft) {
+                return undoTypedDueDate(last.undo)
+            }
+            KeysLog.note("reminders: typed due date: undo window over: \(refusal ?? "time is up")")
+        }
         guard let bar = menuBar(), let edit = bar.first(where: { $0.title == "Edit" }) else { return }
         let titles = edit.children.map(\.title)
         guard let index = MailKeys.undoIndex(in: titles) else { return }

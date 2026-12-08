@@ -381,7 +381,7 @@ struct RemindersKeysTests {
     }
 
     @Test func typedDateToastsSayWhatHappened() {
-        #expect(RemindersKeys.typedDueDateToast(.set("Fri, Dec 12 at 2:00 PM")) == ("Due Date: Fri, Dec 12 at 2:00 PM", "Not on Reminders' ⌘Z: b again to change it"))
+        #expect(RemindersKeys.typedDueDateToast(.set("Fri, Dec 12 at 2:00 PM")) == ("Due Date: Fri, Dec 12 at 2:00 PM", "Type u to undo"))
         #expect(RemindersKeys.typedDueDateToast(.notSet("The selection changed")) == ("Due Date not set", "The selection changed"))
         #expect(RemindersKeys.typedDueDateToast(.restored("Reminders kept another date")) == ("Due Date not set", "Reminders kept another date; the old date is back"))
         #expect(RemindersKeys.typedDueDateToast(.mayHaveChanged("Reminders kept another date")) == ("Due Date may have changed", "Reminders kept another date; check the reminder"))
@@ -527,6 +527,87 @@ struct RemindersKeysTests {
             #expect(!line.contains("Nov") && !line.contains("2:00"), "\(line)")
         }
         #expect(RemindersKeys.logLine(.set("Fri")) == "set")
+    }
+
+    /// u right after a typed date: when it puts the old date back, and when it doesn't.
+    @Test func uUndoesATypedDateRightAfter() {
+        let calendar = SnoozeTimeTests.calendar
+        let setAt = SnoozeTimeTests.wednesday(10)
+        let zone = TimeZone(identifier: "Europe/Paris")!
+        let written = DateComponents(timeZone: calendar.timeZone, year: 2026, month: 11, day: 20, hour: 14, minute: 0)
+        let dateAndTime = DateComponents(timeZone: zone, year: 2026, month: 11, day: 18, hour: 9, minute: 30)
+        let dateOnly = DateComponents(year: 2026, month: 11, day: 18)
+        func undo(old: DateComponents?) -> RemindersKeys.DueDateUndo {
+            RemindersKeys.DueDateUndo(reminderID: "id", title: "t", old: old, written: written, setAt: setAt)
+        }
+        func refusal(_ due: DateComponents?, completed: Bool = false, repeats: Bool = false) -> String? {
+            RemindersKeys.dueDateUndoRefusal(.init(listName: "Home", completed: completed, repeats: repeats, due: due), written: written)
+        }
+
+        func undoes(_ seconds: TimeInterval, same: Bool = true, rowLeft: Bool = false, _ record: RemindersKeys.DueDateUndo? = nil) -> Bool {
+            RemindersKeys.undoesDueDate(record ?? undo(old: nil), now: setAt.addingTimeInterval(seconds), sameReminderSelected: same, rowLeftList: rowLeft)
+        }
+        // Within the minute, the same reminder selected: u puts the old date back.
+        #expect(undoes(5))
+        // Its row left the list (moved out of Today, or rebuilt): still the same reminder.
+        #expect(undoes(5, same: false, rowLeft: true))
+        // Selection moved with the row still there, the window ended, or nothing typed:
+        // u is Reminders' own Undo.
+        #expect(!undoes(5, same: false))
+        #expect(!undoes(60))
+        #expect(!undoes(-1))
+        #expect(!RemindersKeys.undoesDueDate(nil, now: setAt, sameReminderSelected: true, rowLeftList: false))
+
+        // The write back: date to date, none to date (back to none), date-only kept date-only.
+        for old in [dateAndTime, dateOnly] {
+            #expect(RemindersKeys.undoResult(saveError: nil, readBack: .some(old), old: old, calendar: calendar)
+                    == .undone(RemindersKeys.describeDue(old, calendar: calendar)))
+        }
+        #expect(RemindersKeys.undoResult(saveError: nil, readBack: .some(nil), old: nil, calendar: calendar) == .undone("no date"))
+        // Date-only must not come back with a time, nor no date with one.
+        #expect(RemindersKeys.undoResult(saveError: nil, readBack: .some(DateComponents(year: 2026, month: 11, day: 18, hour: 0, minute: 0)),
+                                         old: dateOnly, calendar: calendar) == .mayHaveChanged("Reminders kept another date"))
+        #expect(RemindersKeys.undoResult(saveError: nil, readBack: .some(dateOnly), old: nil, calendar: calendar)
+                == .mayHaveChanged("Reminders kept another date"))
+        #expect(RemindersKeys.undoResult(saveError: nil, readBack: nil, old: dateOnly, calendar: calendar)
+                == .mayHaveChanged("The old date couldn't be read back"))
+        #expect(RemindersKeys.undoResult(saveError: "EKError 3", readBack: nil, old: dateOnly, calendar: calendar)
+                == .notUndone("Reminders didn't take the date (EKError 3)"))
+
+        // ⇧B: "Type u to undo" only when Edit's Undo is on with a new title after the clear.
+        #expect(RemindersKeys.clearIsUndoable(before: nil, after: "Undo Due Date Change"))
+        #expect(RemindersKeys.clearIsUndoable(before: "Undo Add Reminder", after: "Undo Due Date Change"))
+        #expect(!RemindersKeys.clearIsUndoable(before: "Undo Add Reminder", after: "Undo Add Reminder"))
+        #expect(!RemindersKeys.clearIsUndoable(before: nil, after: nil))
+
+        // The reminder still has the date written: it may be put back.
+        #expect(refusal(written) == nil)
+        #expect(refusal(DateComponents(timeZone: zone, year: 2026, month: 11, day: 20, hour: 14, minute: 0, second: 0)) == nil)
+        // Its date changed elsewhere since: never overwritten.
+        #expect(refusal(DateComponents(year: 2026, month: 11, day: 20, hour: 15, minute: 0)) == "Its date changed since; it is left as it is")
+        #expect(refusal(DateComponents(year: 2026, month: 11, day: 20)) == "Its date changed since; it is left as it is")
+        #expect(refusal(nil) == "Its date changed since; it is left as it is")
+        #expect(refusal(written, completed: true) == "This reminder is completed")
+        #expect(refusal(written, repeats: true) == "This reminder repeats")
+        #expect(RemindersKeys.dueDateUndoRefusal(nil, written: written) == "Reminders' data no longer has this reminder")
+
+        // What the toast says was put back: date to date, date-only, and no date.
+        #expect(RemindersKeys.describeDue(DateComponents(timeZone: calendar.timeZone, year: 2026, month: 11, day: 18, hour: 9, minute: 30), calendar: calendar)
+                == "Wed, Nov 18 at 9:30 AM")
+        #expect(RemindersKeys.describeDue(dateOnly, calendar: calendar) == "Wed, Nov 18")
+        #expect(RemindersKeys.describeDue(nil, calendar: calendar) == "no date")
+        // A time saved in another zone is shown on David's clock.
+        let paris9 = calendar.date(from: DateComponents(timeZone: zone, year: 2026, month: 11, day: 18, hour: 9, minute: 30))!
+        #expect(RemindersKeys.describeDue(dateAndTime, calendar: calendar) == RemindersKeys.describeDue(paris9, setsTime: true, calendar: calendar))
+
+        #expect(RemindersKeys.dueDateUndoToast(.undone("Wed, Nov 18")) == ("Due Date undone", "Back to Wed, Nov 18"))
+        #expect(RemindersKeys.dueDateUndoToast(.undone("no date")) == ("Due Date undone", "Back to no date"))
+        #expect(RemindersKeys.dueDateUndoToast(.notUndone("This reminder is completed")) == ("Due Date not undone", "This reminder is completed"))
+        #expect(RemindersKeys.dueDateUndoToast(.mayHaveChanged("Reminders kept another date")) == ("Due Date may have changed", "Reminders kept another date; check the reminder"))
+        for result: RemindersKeys.DueDateUndoResult in [.undone("Wed, Nov 18 at 9:30 AM"), .notUndone("x"), .mayHaveChanged("y")] {
+            let line = RemindersKeys.logLine(result)
+            #expect(!line.contains("Nov") && !line.contains("9:30"), "\(line)")
+        }
     }
 
     /// Return in the prompt hands back what was typed; a preset hands back nothing.

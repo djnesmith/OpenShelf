@@ -2,9 +2,9 @@ import EventKit
 import Foundation
 
 /// b's typed date through EventKit (David's pick, 2026-12-07): the one place OpenShelf
-/// touches Reminders' data. It reads open reminders with the selected row's title and
-/// writes one reminder's dueDateComponents, nothing else: no title, notes, repeat, alarm,
-/// completion, list, create or delete.
+/// touches Reminders' data. It reads reminders with the selected row's title and writes
+/// one reminder's dueDateComponents (u puts back the ones it had), nothing else: no
+/// title, notes, repeat, alarm, completion, list, create or delete.
 @MainActor
 enum RemindersDueDate {
     private static let store = EKEventStore()
@@ -43,6 +43,13 @@ enum RemindersDueDate {
             titled += found.reminders.filter { $0.title == title }
         }
         return titled
+    }
+
+    /// The reminder with `id` as Reminders' data has it now (the store drops what it held
+    /// first); nil when it is gone.
+    static func reminder(id: String) -> EKReminder? {
+        store.reset()
+        return store.calendarItem(withIdentifier: id) as? EKReminder
     }
 
     /// EKReminder isn't Sendable; the fetch hands its array over once, to the main actor.

@@ -386,13 +386,100 @@ enum RemindersKeys {
         }
     }
 
-    /// The toast after a typed date: title and subtitle. Reminders' ⌘Z doesn't see an
-    /// EventKit write, so the toast says so rather than let ⌘Z undo something else.
+    /// The toast after a typed date: title and subtitle. A set date can be undone with u
+    /// (`DueDateUndo`), so the toast says so (David, 2026-12-08).
     static func typedDueDateToast(_ result: TypedDueDateResult) -> (String, String?) {
         switch result {
-        case .set(let when): ("Due Date: \(when)", "Not on Reminders' ⌘Z: b again to change it")
+        case .set(let when): ("Due Date: \(when)", "Type u to undo")
         case .notSet(let reason): ("Due Date not set", reason)
         case .restored(let what): ("Due Date not set", "\(what); the old date is back")
+        case .mayHaveChanged(let what): ("Due Date may have changed", "\(what); check the reminder")
+        }
+    }
+
+    /// What u and z need to undo a typed due date: one level, kept in memory only. Reminders'
+    /// own Undo doesn't see an EventKit write, so OpenShelf puts the old date back itself.
+    struct DueDateUndo: Equatable {
+        var reminderID: String
+        var title: String
+        var old: DateComponents?
+        var written: DateComponents
+        var setAt: Date
+    }
+
+    /// How long after a typed date u still undoes it.
+    static let dueDateUndoWindow: TimeInterval = 60
+
+    /// Whether u puts the old date back: within the window, with the same reminder alone
+    /// selected, or its row gone from the list (a new date can move it out of Today, or
+    /// rebuild its row). Any other key OpenShelf acts on ends the window before u is read
+    /// (`RemindersKeyActions.endDueDateUndo`).
+    static func undoesDueDate(_ undo: DueDateUndo?, now: Date, sameReminderSelected: Bool, rowLeftList: Bool) -> Bool {
+        guard let undo, sameReminderSelected || rowLeftList else { return false }
+        let since = now.timeIntervalSince(undo.setAt)
+        return since >= 0 && since < dueDateUndoWindow
+    }
+
+    /// Why the old date is not put back, from the reminder as Reminders' data has it now
+    /// (nil when it can't be read); nil when it may be. A date changed since OpenShelf
+    /// wrote it is never overwritten.
+    static func dueDateUndoRefusal(_ now: DueDateCandidate?, written: DateComponents) -> String? {
+        guard let now else { return "Reminders' data no longer has this reminder" }
+        guard dueMatches(now.due, written) else { return "Its date changed since; it is left as it is" }
+        guard !now.completed else { return "This reminder is completed" }
+        guard !now.repeats else { return "This reminder repeats" }
+        return nil
+    }
+
+    enum DueDateUndoResult: Equatable {
+        /// The old date written and read back.
+        case undone(String)
+        /// Nothing in Reminders changed.
+        case notUndone(String)
+        /// Written, and it couldn't be read back as the old date.
+        case mayHaveChanged(String)
+    }
+
+    /// What an undo's write came to: the save's error, if any, and the old date read back
+    /// from a fresh store (nil when it can't be read).
+    static func undoResult(saveError: String?, readBack: DateComponents??, old: DateComponents?, calendar: Calendar) -> DueDateUndoResult {
+        if let saveError { return .notUndone("Reminders didn't take the date (\(saveError))") }
+        guard let readBack else { return .mayHaveChanged("The old date couldn't be read back") }
+        guard dueMatches(readBack, old) else { return .mayHaveChanged("Reminders kept another date") }
+        return .undone(describeDue(old, calendar: calendar))
+    }
+
+    /// Whether ⇧B's clear is on Reminders' own Undo: Edit's Undo is on after the press and
+    /// its title is new (an older "Undo …" left on doesn't count).
+    static func clearIsUndoable(before: String?, after: String?) -> Bool {
+        after != nil && after != before
+    }
+
+    /// How the toast says a due date: "Fri, Dec 12 at 2:00 PM", "Fri, Dec 12", or "no date".
+    /// A time is shown on David's clock, from the zone it was saved in.
+    static func describeDue(_ due: DateComponents?, calendar: Calendar) -> String {
+        guard let due, let year = due.year, let month = due.month, let day = due.day else { return "no date" }
+        var zoned = calendar
+        if due.hour != nil, let zone = due.timeZone { zoned.timeZone = zone }
+        let minute = due.hour == nil ? 0 : due.minute ?? 0
+        let parts = DateComponents(year: year, month: month, day: day, hour: due.hour ?? 0, minute: minute)
+        guard let date = zoned.date(from: parts) else { return "no date" }
+        return describeDue(date, setsTime: due.hour != nil, calendar: calendar)
+    }
+
+    /// The keys.log line for an undo: what happened, never the date.
+    static func logLine(_ result: DueDateUndoResult) -> String {
+        switch result {
+        case .undone: "undone"
+        case .notUndone(let reason): "not undone: \(reason)"
+        case .mayHaveChanged(let what): "undo may have changed it: \(what)"
+        }
+    }
+
+    static func dueDateUndoToast(_ result: DueDateUndoResult) -> (String, String?) {
+        switch result {
+        case .undone(let when): ("Due Date undone", "Back to \(when)")
+        case .notUndone(let reason): ("Due Date not undone", reason)
         case .mayHaveChanged(let what): ("Due Date may have changed", "\(what); check the reminder")
         }
     }
