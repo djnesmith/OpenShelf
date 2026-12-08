@@ -780,6 +780,12 @@ struct RemindersKeysTests {
         editing.isEditable = true
         #expect(!RemindersKeys.landsNow(before: before, now: newList, lastLook: true, focus: editing))
         #expect(!RemindersKeys.landsNow(before: before, now: newList, lastLook: true, focus: nil))
+        var otherApp = Self.inList
+        otherApp.hasKeyboard = false
+        #expect(!RemindersKeys.landsNow(before: before, now: newList, lastLook: true, focus: otherApp))
+        var sheet = Self.inList
+        sheet.hasSheetOrPopover = true
+        #expect(!RemindersKeys.landsNow(before: before, now: newList, lastLook: true, focus: sheet))
     }
 
     /// u right after a typed date: when it puts the old date back, and when it doesn't.
