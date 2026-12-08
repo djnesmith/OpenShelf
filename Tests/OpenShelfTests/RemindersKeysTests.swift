@@ -556,8 +556,9 @@ struct RemindersKeysTests {
         #expect(RemindersKeys.refusal(emptied, modifiers: .other, undoWaiting: true) == "a modifier is held")
     }
 
-    /// The tap: only u and z get the emptied-list exception, and only while an undo waits.
-    @Test func onlyUAndZAreTakenOffTheListWhileAnUndoWaits() {
+    /// The tap: only u, z and g's Go To get the emptied-list exception, and only while an
+    /// undo waits.
+    @Test func onlyUZAndGoToAreTakenOffTheListWhileAnUndoWaits() {
         var emptied = Self.inList
         emptied.isReminderList = false
         emptied.selectedCount = 0
@@ -570,16 +571,68 @@ struct RemindersKeysTests {
         }
         #expect(takes(Self.key("u")))
         #expect(takes(Self.key("z")))
-        for key in ["j", "x", "e", "b"] {
+        for key in ["j", "x", "e", "b", "G"] {
             #expect(!takes(Self.key(key)), "\(key)")
         }
-        // g isn't taken there, so the u after it is the undo, not g u (Urgent).
-        #expect(!takes(Self.key("g")))
+        // g u there is still Go To Urgent, never the undo; g t Go To Today.
+        #expect(takes(Self.key("g")))
         #expect(takes(Self.key("u")))
-        // No undo waiting: u goes to Reminders too.
+        #expect(takes(Self.key("g")))
+        #expect(takes(Self.key("t")))
+        // g then a key that isn't Go To (g g needs the list): it goes to Reminders.
+        #expect(takes(Self.key("g")))
+        #expect(!takes(Self.key("g")))
+        // * isn't taken there.
+        #expect(!takes(Self.key("*")))
+        // No undo waiting: u and g go to Reminders too.
         waiting = false
         #expect(!takes(Self.key("u")))
-        #expect(calls.actions == [.undo, .undo, .undo])
+        #expect(!takes(Self.key("g")))
+        #expect(calls.actions == [.undo, .undo, .goTo("Urgent"), .goTo("Today")])
+    }
+
+    /// Only keys that change something end a typed date's undo window (David's pick,
+    /// 2026-12-08); moving and looking keep it.
+    @Test func onlyKeysThatChangeSomethingEndTheUndoWindow() {
+        let keeps: [RemindersKeys.Action] = [.next, .previous, .firstReminder, .lastReminder, .goTo("Urgent"), .goToList,
+                                             .selectAll, .selectNone, .showKeys, .undo]
+        for action in keeps {
+            #expect(!RemindersKeys.endsDueDateUndo(action), "\(action)")
+        }
+        let ends: [RemindersKeys.Action] = [.complete, .delete, .dueDate, .clearDueDate, .newReminder, .flag, .urgent, .info,
+                                            .addTag, .indent, .outdent, .search, .priority("High"), .moveToList]
+        for action in ends {
+            #expect(RemindersKeys.endsDueDateUndo(action), "\(action)")
+        }
+        // What perform runs without the reminder list while an undo waits: u and Go To.
+        #expect(RemindersKeys.offListRoute(.undo, undoWaiting: true) == .undoTypedDate)
+        #expect(RemindersKeys.offListRoute(.goTo("Urgent"), undoWaiting: true) == .goTo("Urgent"))
+        #expect(RemindersKeys.offListRoute(.next, undoWaiting: true) == .needsList)
+        #expect(RemindersKeys.offListRoute(.undo, undoWaiting: false) == .needsList)
+        #expect(RemindersKeys.offListRoute(.goTo("Urgent"), undoWaiting: false) == .needsList)
+        // What the tap takes off the list while an undo waits: u, and g with Go To.
+        #expect(RemindersKeys.takenOffTheList(.act(.undo)))
+        #expect(RemindersKeys.takenOffTheList(.prefix("g")))
+        #expect(RemindersKeys.takenOffTheList(.act(.goTo("Urgent"))))
+        #expect(!RemindersKeys.takenOffTheList(.prefix("*")))
+        #expect(!RemindersKeys.takenOffTheList(.act(.next)))
+        #expect(!RemindersKeys.takenOffTheList(.act(.goToList)))
+    }
+
+    /// perform's first step: j and Go To keep a waiting undo; e ends it.
+    @Test func performKeepsTheUndoForMovingKeysOnly() {
+        let record = RemindersKeys.DueDateUndo(reminderID: "id", old: nil, written: DateComponents(year: 2026, month: 11, day: 20), setAt: .now)
+        RemindersKeyActions.dueDateUndo = record
+        defer { RemindersKeyActions.dueDateUndo = nil }
+        let before = RemindersKeyActions.changingKeys
+        for action: RemindersKeys.Action in [.next, .previous, .goTo("Urgent"), .lastReminder, .selectNone, .showKeys, .undo] {
+            RemindersKeyActions.keyActed(action)
+            #expect(RemindersKeyActions.dueDateUndo == record, "\(action)")
+        }
+        #expect(RemindersKeyActions.changingKeys == before)
+        RemindersKeyActions.keyActed(.complete)
+        #expect(RemindersKeyActions.dueDateUndo == nil)
+        #expect(RemindersKeyActions.changingKeys == before + 1)
     }
 
     /// u right after a typed date: when it puts the old date back, and when it doesn't.
@@ -599,7 +652,7 @@ struct RemindersKeysTests {
 
         // Within the minute u puts the old date back, whatever is selected now: the
         // reminder may have left the list shown. After it, or with nothing typed, u is
-        // Reminders' own Undo. (Any other key ends the window before u: endDueDateUndo.)
+        // Reminders' own Undo. (A key that changes something ends the window before u: keyActed.)
         #expect(RemindersKeys.undoesDueDate(undo(old: nil), now: setAt.addingTimeInterval(5)))
         #expect(RemindersKeys.undoesDueDate(undo(old: dateOnly), now: setAt.addingTimeInterval(59)))
         #expect(!RemindersKeys.undoesDueDate(undo(old: nil), now: setAt.addingTimeInterval(60)))

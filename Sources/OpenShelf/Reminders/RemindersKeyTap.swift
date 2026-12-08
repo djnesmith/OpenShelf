@@ -104,9 +104,7 @@ final class RemindersKeyTap {
         // nothing else) only where a Reminders key would be; typing still goes to Reminders.
         if helpIsOpen {
             closeHelp()
-            let taken = RemindersKeys.refusal(focus(), modifiers: modifiers) == nil
-            if taken { RemindersKeyActions.endDueDateUndo() }
-            return taken
+            return RemindersKeys.refusal(focus(), modifiers: modifiers) == nil
         }
         if Date().timeIntervalSince(pendingSince) > RemindersKeys.prefixTimeout { pending = nil }
         if key == RemindersKeys.escape {
@@ -114,15 +112,14 @@ final class RemindersKeyTap {
             guard !isRepeat else { return false }
             let plan = RemindersKeys.escapePlan(focus(), modifiers: modifiers)
             guard plan != .pass else { return false }
-            RemindersKeyActions.endDueDateUndo()
             escape(plan)
             return true
         }
         let outcome = RemindersKeys.outcome(for: key, pending: pending)
         pending = nil
         guard outcome != .pass else { return false }
-        let undoKey = outcome == .act(.undo) && undoWaiting()
-        if let refusal = RemindersKeys.refusal(focus(), modifiers: modifiers, undoWaiting: undoKey) {
+        let offList = RemindersKeys.takenOffTheList(outcome) && undoWaiting()
+        if let refusal = RemindersKeys.refusal(focus(), modifiers: modifiers, undoWaiting: offList) {
             passed(refusal)
             return false
         }
@@ -158,21 +155,23 @@ enum RemindersKeyActions {
     /// A delete is being checked: another x does nothing until it is done.
     private(set) static var deleting = false
 
-    /// The last typed due date, for u and z: one level.
-    private static var dueDateUndo: RemindersKeys.DueDateUndo?
-    /// Keys OpenShelf acted on: a typed date keeps its undo only if none came while it was
-    /// being written.
-    private static var keysActedOn = 0
+    /// The last typed due date, for u and z: one level. Set by tests too.
+    static var dueDateUndo: RemindersKeys.DueDateUndo?
+    /// Keys that changed something: a typed date keeps its undo only if none came while it
+    /// was being written.
+    private(set) static var changingKeys = 0
     /// A typed date is being written: u waits for it rather than press Reminders' Undo.
     private static var settingDueDate = false
 
     /// u or z now restores a typed date (within its window), or waits for one being written.
     static var dueDateUndoWaiting: Bool { settingDueDate || RemindersKeys.undoesDueDate(dueDateUndo, now: .now) }
 
-    /// Any key OpenShelf acts on but u and z ends a typed due date's undo window.
-    static func endDueDateUndo() {
+    /// A key OpenShelf acts on: one that changes something ends a typed due date's undo
+    /// window (`endsDueDateUndo`); moving and looking keep it.
+    static func keyActed(_ action: RemindersKeys.Action) {
+        guard RemindersKeys.endsDueDateUndo(action) else { return }
         dueDateUndo = nil
-        keysActedOn += 1
+        changingKeys += 1
     }
 
     static func app() -> AXUIElement? {
@@ -292,9 +291,12 @@ enum RemindersKeyActions {
     }
 
     static func perform(_ action: RemindersKeys.Action) {
-        if action != .undo { endDueDateUndo() }
-        // Its reminder may have left the list shown, with focus left on an emptied outline.
-        if action == .undo, dueDateUndoWaiting { return undo() }
+        keyActed(action)
+        switch RemindersKeys.offListRoute(action, undoWaiting: dueDateUndoWaiting) {
+        case .undoTypedDate: return undo()
+        case .goTo(let name): press(RemindersKeys.goToMenu + [name]); return
+        case .needsList: break
+        }
         if action == .showKeys {
             MailKeyHelp.reminders.show()
             return
@@ -513,14 +515,14 @@ enum RemindersKeyActions {
     static func setTypedDueDate(_ date: Date, typed: String, row rowAtOpen: AXUIElement?, title titleAtOpen: String?) {
         RemindersApp.running?.activate()
         settingDueDate = true
-        let keysAtStart = keysActedOn
+        let keysAtStart = changingKeys
         Task { @MainActor in
             defer { settingDueDate = false }
             try? await Task.sleep(for: .milliseconds(250))
             let setsTime = RemindersKeys.typedTime(typed)
             let result = await writeTypedDueDate(date, setsTime: setsTime, rowAtOpen: rowAtOpen, titleAtOpen: titleAtOpen)
-            // A key acted on while it was written ends its undo window at once.
-            if keysActedOn != keysAtStart { dueDateUndo = nil }
+            // A key that changed something while it was written ends its undo window at once.
+            if changingKeys != keysAtStart { dueDateUndo = nil }
             KeysLog.note("reminders: typed due date: \(RemindersKeys.logLine(result))")
             let (title, subtitle) = RemindersKeys.typedDueDateToast(result)
             say(title, subtitle, image: "calendar")

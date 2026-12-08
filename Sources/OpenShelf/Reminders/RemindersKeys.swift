@@ -131,9 +131,9 @@ enum RemindersKeys {
     /// Why a key goes to Reminders, or nil when it is taken. Taken only while the reminders
     /// outline itself has the keyboard: typing in a title or notes moves focus to a text
     /// field (Check Reminders look 3), and a Reminders dialog or popover takes it too.
-    /// Anything unread passes. `undoWaiting`: u or z while a typed date can still be undone
-    /// is taken on any outline, the sidebar's or one Reminders emptied when the date moved
-    /// the reminder out of it (David, 2026-12-08, Today: "it disappeared ... when i hit u it
+    /// Anything unread passes. `undoWaiting`: u or z (and g with Go To, `takenOffTheList`)
+    /// while a typed date can still be undone is taken on any outline, the sidebar's or one
+    /// Reminders emptied when the date moved the reminder out of it (David, 2026-12-08, Today: "it disappeared ... when i hit u it
     /// didn't come back"; keys.log: "focus is not the reminder list").
     static func refusal(_ focus: Focus?, modifiers: MailKeys.Modifiers, undoWaiting: Bool = false) -> String? {
         guard let focus else { return "focus can't be read" }
@@ -401,6 +401,46 @@ enum RemindersKeys {
         }
     }
 
+    /// Whether a key ends a typed date's undo window: only keys that change something
+    /// (David's pick, 2026-12-08: "Moving around with j, k or g does not"). Moving and
+    /// looking keep it: j k, g …, G, * a, * n, ?. Esc and the key that closes help never
+    /// reach here and keep it too. / and o open Reminders' search and Info, where things
+    /// get changed, so they end it.
+    static func endsDueDateUndo(_ action: Action) -> Bool {
+        switch action {
+        case .next, .previous, .firstReminder, .lastReminder, .goTo, .goToList, .selectAll, .selectNone, .showKeys, .undo: false
+        default: true
+        }
+    }
+
+    /// What is taken on any outline while a typed date's undo waits (`refusal`'s
+    /// `undoWaiting`): u and z, and g with View › Go To, so g u on an emptied list is still
+    /// Go To Urgent, never the undo.
+    static func takenOffTheList(_ outcome: Outcome) -> Bool {
+        switch outcome {
+        case .act(.undo), .prefix("g"), .act(.goTo): true
+        default: false
+        }
+    }
+
+    enum OffListRoute: Equatable {
+        case undoTypedDate
+        case goTo(String)
+        /// Everything else first checks the reminder list still has the keyboard.
+        case needsList
+    }
+
+    /// How an action taken off the list runs while a typed date's undo waits: u puts the
+    /// date back and Go To presses its menu item; neither needs the reminder list.
+    static func offListRoute(_ action: Action, undoWaiting: Bool) -> OffListRoute {
+        guard undoWaiting else { return .needsList }
+        switch action {
+        case .undo: return .undoTypedDate
+        case .goTo(let name): return .goTo(name)
+        default: return .needsList
+        }
+    }
+
     /// What u and z need to undo a typed due date: one level, kept in memory only. Reminders'
     /// own Undo doesn't see an EventKit write, so OpenShelf puts the old date back itself.
     struct DueDateUndo: Equatable {
@@ -416,8 +456,8 @@ enum RemindersKeys {
     /// Whether u puts the old date back: within the window, whatever is selected now (a new
     /// date can move the reminder out of the list shown, and David may click it in All to
     /// see it). The reminder is found by its EventKit ID, and a date changed since is never
-    /// overwritten (`dueDateUndoRefusal`). Any other key OpenShelf acts on ends the window
-    /// before u is read (`RemindersKeyActions.endDueDateUndo`); a click does not.
+    /// overwritten (`dueDateUndoRefusal`). A key that changes something ends the window
+    /// before u is read (`endsDueDateUndo`); moving keys and clicks do not.
     static func undoesDueDate(_ undo: DueDateUndo?, now: Date) -> Bool {
         guard let undo else { return false }
         let since = now.timeIntervalSince(undo.setAt)
