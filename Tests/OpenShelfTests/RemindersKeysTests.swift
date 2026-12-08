@@ -780,6 +780,19 @@ struct RemindersKeysTests {
         editing.isEditable = true
         #expect(!RemindersKeys.landsNow(before: before, now: newList, lastLook: true, focus: editing))
         #expect(!RemindersKeys.landsNow(before: before, now: newList, lastLook: true, focus: nil))
+        // Right after Go To, Reminders leaves focus on its window: still lands.
+        var window = Self.inList
+        window.role = "AXWindow"
+        window.isReminderList = false
+        #expect(RemindersKeys.landsNow(before: before, now: newList, lastLook: false, focus: window))
+        var windowBehind = window
+        windowBehind.hasKeyboard = false
+        #expect(!RemindersKeys.landsNow(before: before, now: newList, lastLook: true, focus: windowBehind))
+        var dialogWindow = window
+        dialogWindow.windowIsStandard = false
+        #expect(!RemindersKeys.landsNow(before: before, now: newList, lastLook: true, focus: dialogWindow))
+        // A key on the window itself still goes to Reminders (only landing moves focus).
+        #expect(RemindersKeys.refusal(window, modifiers: []) == "focus is AXWindow, not the reminder list")
         var otherApp = Self.inList
         otherApp.hasKeyboard = false
         #expect(!RemindersKeys.landsNow(before: before, now: newList, lastLook: true, focus: otherApp))

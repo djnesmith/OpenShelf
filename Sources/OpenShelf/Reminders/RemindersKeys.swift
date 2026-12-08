@@ -681,11 +681,14 @@ enum RemindersKeys {
     }
 
     /// Whether a look after Go To or g l lands: once the list shown differs from the one
-    /// before, or at the last look (going to the list already shown). Only while the key
-    /// rule for an outline holds (`refusal` with `undoWaiting`): never once David has moved
+    /// before, or at the last look (going to the list already shown). Only while focus is on
+    /// an outline or on the window itself: after Go To, Reminders leaves focus on its window
+    /// (keys.log, 2026-12-08 10:37 ET: "focus is AXWindow" right after Go To › Scheduled),
+    /// so the next g or j passed until the list got the keyboard. Never once David has moved
     /// on (search, a title, a new reminder, another app, a sheet); focus is left there.
     static func landsNow(before: ListShown?, now: ListShown, lastLook: Bool, focus: Focus?) -> Bool {
-        guard refusal(focus, modifiers: [], undoWaiting: true) == nil else { return false }
+        guard let focus, focus.role == "AXOutline" || focus.role == "AXWindow", focus.hasKeyboard, !focus.isEditable,
+              !focus.hasSheetOrPopover, focus.windowIsStandard else { return false }
         return lastLook || now != before
     }
 

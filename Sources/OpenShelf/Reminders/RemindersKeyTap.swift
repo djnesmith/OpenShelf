@@ -276,13 +276,15 @@ enum RemindersKeyActions {
         var focus = RemindersKeys.Focus(hasKeyboard: true, role: role, isEditable: false, isReminderList: false,
                                         windowIsStandard: true, hasSheetOrPopover: false)
         focus.subrole = AXMenuNode.string(focused, kAXSubroleAttribute)
-        guard role == "AXOutline" || RemindersKeys.isSearchField(focus) else { return focus }
+        guard role == "AXOutline" || role == "AXWindow" || RemindersKeys.isSearchField(focus) else { return focus }
         let window = AXMenuNode.element(app, kAXFocusedWindowAttribute)
         focus.hasKeyboard = hasKeyboard(pid: reminders.processIdentifier)
         focus.windowIsStandard = window.flatMap { AXMenuNode.string($0, kAXSubroleAttribute) } == kAXStandardWindowSubrole
         // The search field: the sheet walk waits for leaveSearch, off the typing path.
-        guard role == "AXOutline" else { return focus }
+        guard role != nil, !RemindersKeys.isSearchField(focus) else { return focus }
         focus.hasSheetOrPopover = MailKeyTap.hasSheetOrPopover(app)
+        // The window itself (after Go To): nothing more to read.
+        guard role == "AXOutline" else { return focus }
         var editable: CFTypeRef?
         AXUIElementCopyAttributeValue(focused, "AXEditable" as CFString, &editable)
         let kind = outlineKind(focused)
