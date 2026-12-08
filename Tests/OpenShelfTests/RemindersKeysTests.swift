@@ -436,41 +436,52 @@ struct RemindersKeysTests {
         #expect(RemindersKeys.describeDue(friday2pm, setsTime: false, calendar: calendar) == "Fri, Nov 20")
     }
 
-    /// Which open reminder with the row's title is written, and when none is.
+    /// Which reminder with the row's title is written, and when none is.
     @Test func theSelectedReminderIsMatchedOrRefused() {
         typealias Candidate = RemindersKeys.DueDateCandidate
         let calendar = SnoozeTimeTests.calendar
         let us = Locale(identifier: "en_US")
         let now = SnoozeTimeTests.wednesday(10)
-        let today = DateComponents(year: 2026, month: 11, day: 18, hour: 9, minute: 0)
+        let today9 = DateComponents(year: 2026, month: 11, day: 18, hour: 9, minute: 0)
         let lists: Set<String> = ["Home", "Work"]
-        func match(_ candidates: [Candidate], shown: String? = "Home", line: String? = nil) -> RemindersKeys.DueDateMatch {
-            RemindersKeys.matchSelected(candidates, listShown: shown, listNames: lists, dueLine: line, now: now, calendar: calendar, locale: us)
+        func match(_ candidates: [Candidate], shown: String? = "Home", lines: [String] = []) -> RemindersKeys.DueDateMatch {
+            RemindersKeys.matchSelected(candidates, listShown: shown, listNames: lists, rowLines: lines, now: now, calendar: calendar, locale: us)
         }
-        let home = Candidate(listName: "Home", repeats: false, due: nil)
-        let work = Candidate(listName: "Work", repeats: false, due: nil)
+        let home = Candidate(listName: "Home")
+        let work = Candidate(listName: "Work")
+        let twoOfThem = RemindersKeys.DueDateMatch.refused("More than one reminder has this title: set its date in Reminders")
 
         #expect(match([home]) == .found(0))
-        // In a list, only that list's reminders count.
-        #expect(match([work, home]) == .found(1))
-        #expect(match([work]) == .refused("Reminders' data has no open reminder with this title in this list"))
-        // In a smart list (not a list name, or unread), every list's reminders count.
+        #expect(match([]) == .refused("Reminders' data has no reminder with this title"))
+        // One title, one reminder, across every list, open or completed: a smart list named
+        // like a list, or a completed row, can't point at another reminder.
+        #expect(match([work, home]) == twoOfThem)
+        #expect(match([work, home], shown: "Today") == twoOfThem)
+        #expect(match([home, Candidate(listName: "Home", completed: true)]) == twoOfThem)
+        #expect(match([home, home]) == twoOfThem)
+        // In a list, the one reminder must be in it; in a smart list (or unread), any list.
+        #expect(match([work]) == .refused("Reminders' data has no reminder with this title in this list"))
         #expect(match([work], shown: "Today") == .found(0))
         #expect(match([work], shown: nil) == .found(0))
-        #expect(match([work, home], shown: "Today") == .refused("More than one open reminder has this title: set its date in Reminders"))
-        #expect(match([home, home]) == .refused("More than one open reminder has this title: set its date in Reminders"))
-        #expect(match([]) == .refused("Reminders' data has no open reminder with this title in this list"))
-        #expect(match([], shown: "Today") == .refused("Reminders' data has no open reminder with this title"))
-        #expect(match([Candidate(listName: "Home", repeats: true, due: today)]) == .refused("This reminder repeats: set its date in Reminders"))
+        #expect(match([Candidate(listName: "")], shown: "Today") == .found(0))
+        #expect(match([Candidate(listName: "Home", completed: true)]) == .refused("This reminder is completed"))
+        #expect(match([Candidate(listName: "Home", repeats: true, due: today9)]) == .refused("This reminder repeats: set its date in Reminders"))
 
-        // A due line that names a day must agree with the reminder's date.
-        let dueToday = Candidate(listName: "Home", repeats: false, due: today)
-        #expect(match([dueToday], line: "Today, 9:00 AM") == .found(0))
-        #expect(match([dueToday], line: "Tomorrow") == .refused("The reminder's row and Reminders' data show different dates"))
-        #expect(match([home], line: "Today") == .refused("The reminder's row and Reminders' data show different dates"))
-        // A line that names no day (a time alone, notes) is not a date to check.
-        #expect(match([dueToday], line: "9:00 AM") == .found(0))
-        #expect(match([home], line: "Buy milk on the way") == .found(0))
+        // Each row line that names a day must name the reminder's day; a time alone, its time.
+        let differ = RemindersKeys.DueDateMatch.refused("The reminder's row and Reminders' data show different dates")
+        let dueToday9 = Candidate(listName: "Home", due: today9)
+        #expect(match([dueToday9], lines: ["Today, 9:00 AM"]) == .found(0))
+        #expect(match([dueToday9], lines: ["Tomorrow"]) == differ)
+        #expect(match([home], lines: ["Today"]) == differ)
+        #expect(match([dueToday9], lines: ["9:00 AM"]) == .found(0))
+        #expect(match([dueToday9], lines: ["10:00 AM"]) == differ)
+        #expect(match([home], lines: ["9:00 AM"]) == differ)
+        // Notes first, the due line after: the due line is still checked.
+        #expect(match([dueToday9], lines: ["Buy milk on the way", "Tomorrow"]) == differ)
+        #expect(match([dueToday9], lines: ["Buy milk on the way", "Today"]) == .found(0))
+        // A line that names neither (notes, "Overdue") says nothing about the date.
+        #expect(match([home], lines: ["Buy milk on the way"]) == .found(0))
+        #expect(match([dueToday9], lines: ["Overdue"]) == .found(0))
     }
 
     /// The due date written, and how it is read back.
@@ -482,10 +493,13 @@ struct RemindersKeysTests {
         let timed = DateComponents(timeZone: zone, year: 2026, month: 11, day: 18, hour: 9, minute: 30)
         let dayOnly = DateComponents(year: 2026, month: 11, day: 18)
 
-        // A typed time: day and time, in the reminder's own time zone, else David's.
+        // A typed time: day and time on David's clock, whatever zone the reminder had.
         #expect(RemindersKeys.newDue(friday2pm, setsTime: true, old: nil, calendar: calendar)
                 == DateComponents(timeZone: calendar.timeZone, year: 2026, month: 11, day: 20, hour: 14, minute: 0))
-        #expect(RemindersKeys.newDue(friday2pm, setsTime: true, old: timed, calendar: calendar).timeZone == zone)
+        #expect(RemindersKeys.newDue(friday2pm, setsTime: true, old: timed, calendar: calendar).timeZone == calendar.timeZone)
+        // An hour with no minute keeps the hour, at minute 0.
+        #expect(RemindersKeys.newDue(friday2pm, setsTime: false, old: DateComponents(year: 2026, month: 11, day: 18, hour: 9), calendar: calendar)
+                == DateComponents(year: 2026, month: 11, day: 20, hour: 9, minute: 0))
         // A day alone keeps the time the reminder had; none stays none.
         #expect(RemindersKeys.newDue(friday2pm, setsTime: false, old: timed, calendar: calendar)
                 == DateComponents(timeZone: zone, year: 2026, month: 11, day: 20, hour: 9, minute: 30))
@@ -498,6 +512,8 @@ struct RemindersKeysTests {
         #expect(!RemindersKeys.dueMatches(DateComponents(year: 2026, month: 11, day: 20, hour: 15, minute: 0), wanted))
         #expect(!RemindersKeys.dueMatches(DateComponents(year: 2026, month: 11, day: 20), wanted))
         #expect(!RemindersKeys.dueMatches(nil, wanted))
+        // A minute left out with an hour reads as 0.
+        #expect(RemindersKeys.dueMatches(DateComponents(year: 2026, month: 11, day: 20, hour: 14), wanted))
         // Putting back "no date" reads back as no date.
         #expect(RemindersKeys.dueMatches(nil, nil))
         #expect(!RemindersKeys.dueMatches(dayOnly, nil))

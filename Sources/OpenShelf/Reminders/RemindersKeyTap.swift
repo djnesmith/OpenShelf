@@ -481,6 +481,7 @@ enum RemindersKeyActions {
     static func setTypedDueDate(_ date: Date, typed: String, row rowAtOpen: AXUIElement?, title titleAtOpen: String?) {
         RemindersApp.running?.activate()
         Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
             let setsTime = RemindersKeys.typedTime(typed)
             let result = await writeTypedDueDate(date, setsTime: setsTime, rowAtOpen: rowAtOpen, titleAtOpen: titleAtOpen)
             KeysLog.note("reminders: typed due date: \(RemindersKeys.logLine(result))")
@@ -491,27 +492,34 @@ enum RemindersKeyActions {
 
     private static func writeTypedDueDate(_ date: Date, setsTime: Bool, rowAtOpen: AXUIElement?, titleAtOpen: String?) async -> RemindersKeys.TypedDueDateResult {
         func step(_ text: String) { KeysLog.note("reminders: typed due date: \(text)") }
-        guard let list = listIfStillAllowed(), let selected = selectedRows(list) else { return .notSet("Reminders' list can't be read") }
-        let row = rowAtOpen.flatMap { row in selected.count == 1 && CFEqual(selected[0], row) ? row : nil }
-        let title = row.flatMap(titleField).flatMap { AXMenuNode.string($0, kAXValueAttribute) }
-        let sameReminder = row != nil && titleAtOpen != nil && title == titleAtOpen
-        if let refusal = RemindersKeys.typedDueDateRefusal(selected: selected.count, sameRow: sameReminder) { return .notSet(refusal) }
-        guard let row, let titleAtOpen, isReminderRow(row) else { return .notSet("Select a reminder first") }
-        // A row being edited shows the QuickBar in place of its due line (looks 9 and 10).
-        if element(withID: quickBarDateID, in: row, depth: 0) != nil { return .notSet("Finish editing the reminder first") }
-        let line = dueLine(in: row)
+        // The same reminder as when the prompt opened, selected alone and not being edited:
+        // checked now, and again after the access prompt (which can take a while).
+        func stillSelected() -> RemindersKeys.TypedDueDateResult? {
+            guard let list = listIfStillAllowed(), let selected = selectedRows(list) else { return .notSet("Reminders' list can't be read") }
+            let row = rowAtOpen.flatMap { row in selected.count == 1 && CFEqual(selected[0], row) ? row : nil }
+            let title = row.flatMap(titleField).flatMap { AXMenuNode.string($0, kAXValueAttribute) }
+            let sameReminder = row != nil && titleAtOpen != nil && title == titleAtOpen
+            if let refusal = RemindersKeys.typedDueDateRefusal(selected: selected.count, sameRow: sameReminder) { return .notSet(refusal) }
+            guard let row, isReminderRow(row) else { return .notSet("Select a reminder first") }
+            // A row being edited shows the QuickBar in place of its due line (looks 9 and 10).
+            if element(withID: quickBarDateID, in: row, depth: 0) != nil { return .notSet("Finish editing the reminder first") }
+            return nil
+        }
+        if let refused = stillSelected() { return refused }
+        if let refusal = await RemindersDueDate.access() { return .notSet(refusal) }
+        if let refused = stillSelected() { return refused }
+        guard let row = rowAtOpen, let titleAtOpen else { return .notSet("Select a reminder first") }
+        let lines = rowLines(in: row)
         let shown = listShown()
 
-        if let refusal = await RemindersDueDate.access() { return .notSet(refusal) }
-        let found = await RemindersDueDate.openReminders(titled: titleAtOpen)
-        step("open reminders with that title: \(found.count); list shown is \(shown.map { RemindersDueDate.listNames.contains($0) ? "a list" : "not a list" } ?? "a smart list or unread"); due line \(line == nil ? "none" : "read")")
-        let candidates = found.map(RemindersDueDate.candidate)
-        let index: Int
-        switch RemindersKeys.matchSelected(candidates, listShown: shown, listNames: RemindersDueDate.listNames, dueLine: line, now: .now, calendar: .current) {
+        let found = await RemindersDueDate.reminders(titled: titleAtOpen)
+        let names = RemindersDueDate.listNames
+        step("reminders with that title: \(found.count); list shown is \(shown.map { names.contains($0) ? "a list" : "not a list" } ?? "a smart list or unread"); row lines \(lines.count)")
+        switch RemindersKeys.matchSelected(found.map(RemindersDueDate.candidate), listShown: shown, listNames: names, rowLines: lines, now: .now, calendar: .current) {
         case .refused(let reason): return .notSet(reason)
-        case .found(let found): index = found
+        case .found: break
         }
-        let reminder = found[index]
+        let reminder = found[0]
         let old = reminder.dueDateComponents
         let wanted = RemindersKeys.newDue(date, setsTime: setsTime, old: old, calendar: .current)
         let when = RemindersKeys.describeDue(date, setsTime: setsTime, calendar: .current) + (setsTime || old?.hour == nil ? "" : " (its time kept)")
@@ -547,12 +555,13 @@ enum RemindersKeyActions {
     /// The QuickBar's Date field: present only while the row is being edited.
     private static let quickBarDateID = "RemindersList.QuickBar.ID.Date"
 
-    /// The row's due line: the static text of its TTRMRemindersListCellView (look 10: e.g.
-    /// "Today"), shown only out of editing; nil for a reminder with no date.
-    static func dueLine(in row: AXUIElement) -> String? {
-        guard let cell = element(withID: "TTRMRemindersListCellView", in: row, depth: 0) else { return nil }
-        return AXMenuNode.childElements(cell).first { AXMenuNode.string($0, kAXRoleAttribute) == kAXStaticTextRole }
-            .flatMap { AXMenuNode.string($0, kAXValueAttribute) }
+    /// The row's lines under its title: the static texts of its TTRMRemindersListCellView
+    /// (look 10: the due line, e.g. "Today"), shown only out of editing; none for a
+    /// reminder with no date. Notes may be among them.
+    static func rowLines(in row: AXUIElement) -> [String] {
+        guard let cell = element(withID: "TTRMRemindersListCellView", in: row, depth: 0) else { return [] }
+        return AXMenuNode.childElements(cell).filter { AXMenuNode.string($0, kAXRoleAttribute) == kAXStaticTextRole }
+            .compactMap { AXMenuNode.string($0, kAXValueAttribute) }
     }
 
     /// The reminder's title: the first text field of its TTRMRemindersListCellView (looks 1,

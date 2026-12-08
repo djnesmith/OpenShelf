@@ -288,7 +288,8 @@ enum RemindersKeys {
     /// A reminder EventKit found with the selected row's title: only what the match needs.
     struct DueDateCandidate: Equatable {
         var listName: String
-        var repeats: Bool
+        var completed = false
+        var repeats = false
         var due: DateComponents?
     }
 
@@ -297,26 +298,33 @@ enum RemindersKeys {
         case refused(String)
     }
 
-    /// Which open reminder with the row's title is the selected one, or why none is
-    /// written. In a list (its name is one of `listNames`) only that list's reminders count;
-    /// in a smart list, all. Exactly one must be left. A repeating reminder is refused (a
-    /// change through EventKit moves the whole series, with no question asked). When the
-    /// row's due line names a day, the reminder's due date must be that day.
-    static func matchSelected(_ candidates: [DueDateCandidate], listShown: String?, listNames: Set<String>, dueLine: String?,
+    /// Which reminder with the row's title is the selected one, or why none is written.
+    /// Reminders, open and completed, in every list, with that exact title: exactly one,
+    /// so a completed row or a smart list named like a list can't point at another one. In
+    /// a list (its name is one of `listNames`) it must be in that list. A completed or
+    /// repeating reminder is refused (a change through EventKit moves a whole series, with
+    /// no question asked). Each of the row's lines that names a day must name the
+    /// reminder's day; a line that is only a time (Today's rows) must be its time.
+    static func matchSelected(_ candidates: [DueDateCandidate], listShown: String?, listNames: Set<String>, rowLines: [String],
                               now: Date, calendar: Calendar, locale: Locale = .current) -> DueDateMatch {
-        let inList = listShown.map(listNames.contains) == true
-        let indices = candidates.indices.filter { !inList || candidates[$0].listName == listShown }
-        guard !indices.isEmpty else { return .refused("Reminders' data has no open reminder with this title" + (inList ? " in this list" : "")) }
-        guard indices.count == 1 else { return .refused("More than one open reminder has this title: set its date in Reminders") }
-        let one = candidates[indices[0]]
+        guard !candidates.isEmpty else { return .refused("Reminders' data has no reminder with this title") }
+        guard candidates.count == 1 else { return .refused("More than one reminder has this title: set its date in Reminders") }
+        let one = candidates[0]
+        if let listShown, listNames.contains(listShown), one.listName != listShown {
+            return .refused("Reminders' data has no reminder with this title in this list")
+        }
+        guard !one.completed else { return .refused("This reminder is completed") }
         guard !one.repeats else { return .refused("This reminder repeats: set its date in Reminders") }
-        if let dueLine, lineNamesADay(dueLine, now: now, calendar: calendar, locale: locale) {
-            let day = one.due.flatMap { calendar.date(from: DateComponents(year: $0.year, month: $0.month, day: $0.day)) }
-            guard let day, rowShowsDue(dueLine, date: day, setsTime: false, now: now, calendar: calendar, locale: locale) else {
-                return .refused("The reminder's row and Reminders' data show different dates")
+        let differ = DueDateMatch.refused("The reminder's row and Reminders' data show different dates")
+        for line in rowLines {
+            if lineNamesADay(line, now: now, calendar: calendar, locale: locale) {
+                let day = one.due.flatMap { calendar.date(from: DateComponents(year: $0.year, month: $0.month, day: $0.day)) }
+                guard let day, rowShowsDue(line, date: day, setsTime: false, now: now, calendar: calendar, locale: locale) else { return differ }
+            } else if let time = shownTime(line, calendar: calendar, locale: locale) {
+                guard let due = one.due, due.hour == time.hour, (due.minute ?? 0) == time.minute else { return differ }
             }
         }
-        return .found(indices[0])
+        return .found(0)
     }
 
     /// Whether a due line starts with a day ("Today", "Fri, Dec 12", "Friday"): other lines
@@ -332,16 +340,16 @@ enum RemindersKeys {
         }
     }
 
-    /// The due date written: the typed day, with the typed time; with no time typed, the
-    /// time the reminder had (if any) is kept. A time zone comes with a time: the
-    /// reminder's own, else David's.
+    /// The due date written: the typed day, with the typed time in David's time zone (the
+    /// time he typed is his clock's); with no time typed, the time the reminder had (if
+    /// any) is kept, in its own time zone.
     static func newDue(_ date: Date, setsTime: Bool, old: DateComponents?, calendar: Calendar) -> DateComponents {
         var due = calendar.dateComponents([.year, .month, .day], from: date)
         if setsTime {
             let time = calendar.dateComponents([.hour, .minute], from: date)
             due.hour = time.hour
             due.minute = time.minute
-            due.timeZone = old?.timeZone ?? calendar.timeZone
+            due.timeZone = calendar.timeZone
         } else if let old, old.hour != nil {
             due.hour = old.hour
             due.minute = old.minute ?? 0
@@ -350,9 +358,10 @@ enum RemindersKeys {
         return due
     }
 
-    /// Whether a due date read back is the one written: year, month, day, hour and minute.
+    /// Whether a due date read back is the one written: year, month, day, hour and minute
+    /// (a minute left out with an hour is 0).
     static func dueMatches(_ read: DateComponents?, _ wanted: DateComponents?) -> Bool {
-        func fields(_ due: DateComponents?) -> [Int?] { [due?.year, due?.month, due?.day, due?.hour, due?.minute] }
+        func fields(_ due: DateComponents?) -> [Int?] { [due?.year, due?.month, due?.day, due?.hour, due?.hour == nil ? nil : due?.minute ?? 0] }
         return (read == nil) == (wanted == nil) && fields(read) == fields(wanted)
     }
 

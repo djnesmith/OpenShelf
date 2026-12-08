@@ -29,29 +29,40 @@ enum RemindersDueDate {
     /// The names of David's reminder lists.
     static var listNames: Set<String> { Set(store.calendars(for: .reminder).map(\.title)) }
 
-    /// Open reminders whose title is exactly `title`.
-    static func openReminders(titled title: String) async -> [EKReminder] {
-        let predicate = store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: nil)
-        let all: Found = await withCheckedContinuation { done in
-            store.fetchReminders(matching: predicate) { done.resume(returning: Found(reminders: $0 ?? [])) }
+    /// Reminders, open and completed, whose title is exactly `title`. The store drops what
+    /// it held first, so each run reads Reminders' data as it is now.
+    static func reminders(titled title: String) async -> [EKReminder] {
+        store.reset()
+        let open = store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: nil)
+        let completed = store.predicateForCompletedReminders(withCompletionDateStarting: nil, ending: nil, calendars: nil)
+        var titled: [EKReminder] = []
+        for predicate in [open, completed] {
+            let found: Found = await withCheckedContinuation { done in
+                store.fetchReminders(matching: predicate) { done.resume(returning: Found(reminders: $0 ?? [])) }
+            }
+            titled += found.reminders.filter { $0.title == title }
         }
-        return all.reminders.filter { $0.title == title }
+        return titled
     }
 
     /// EKReminder isn't Sendable; the fetch hands its array over once, to the main actor.
     private struct Found: @unchecked Sendable { let reminders: [EKReminder] }
 
     static func candidate(_ reminder: EKReminder) -> RemindersKeys.DueDateCandidate {
-        RemindersKeys.DueDateCandidate(listName: reminder.calendar?.title ?? "", repeats: reminder.hasRecurrenceRules, due: reminder.dueDateComponents)
+        RemindersKeys.DueDateCandidate(listName: reminder.calendar?.title ?? "", completed: reminder.isCompleted,
+                                       repeats: reminder.hasRecurrenceRules, due: reminder.dueDateComponents)
     }
 
     /// Writes `due` (nil clears it) and commits; nil on success, else the error's code.
+    /// A refused save leaves the reminder as it was, in Reminders and in this store.
     static func save(_ reminder: EKReminder, due: DateComponents?) -> String? {
+        let before = reminder.dueDateComponents
         reminder.dueDateComponents = due
         do {
             try store.save(reminder, commit: true)
             return nil
         } catch {
+            reminder.dueDateComponents = before
             let ns = error as NSError
             return "\(ns.domain == EKErrorDomain ? "EKError" : ns.domain) \(ns.code)"
         }
