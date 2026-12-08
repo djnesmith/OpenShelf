@@ -663,6 +663,32 @@ enum RemindersKeys {
         return nil
     }
 
+    /// When an OpenShelf key lands on a list, its first reminder is selected (as g g) only
+    /// when the selection reads as empty: a selected row is left, and so is a selection
+    /// that can't be read.
+    static func selectsFirstOnLanding(selected: Int?) -> Bool {
+        selected == 0
+    }
+
+    /// When to look for the new list after Go To or g l (seconds after the press).
+    static let landingChecks: [TimeInterval] = [0.15, 0.4, 0.8]
+
+    /// What tells the new list from the one shown before the press: its row count and its
+    /// first reminder's title (in memory only, never logged).
+    struct ListShown: Equatable {
+        var rows: Int
+        var firstTitle: String?
+    }
+
+    /// Whether a look after Go To or g l lands: once the list shown differs from the one
+    /// before, or at the last look (going to the list already shown). Never while focus is
+    /// not on an outline or is editable: David has moved on (search, a title, a new
+    /// reminder), and focus is left where it is.
+    static func landsNow(before: ListShown?, now: ListShown, lastLook: Bool, focus: Focus?) -> Bool {
+        guard let focus, focus.role == "AXOutline", !focus.isEditable else { return false }
+        return lastLook || now != before
+    }
+
     // MARK: x
 
     enum DeleteResult: Equatable {

@@ -311,7 +311,7 @@ enum RemindersKeyActions {
         }
         switch RemindersKeys.offListRoute(action, undoWaiting: dueDateUndoWaiting) {
         case .undoTypedDate: return undo()
-        case .goTo(let name): press(RemindersKeys.goToMenu + [name]); return
+        case .goTo(let name): goTo(name); return
         case .needsList: break
         }
         if action == .showKeys {
@@ -342,7 +342,7 @@ enum RemindersKeyActions {
         case .outdent: press(RemindersKeys.outdent)
         case .search: press(RemindersKeys.search)
         case .priority(let name): press(RemindersKeys.priorityMenu + [name])
-        case .goTo(let name): press(RemindersKeys.goToMenu + [name])
+        case .goTo(let name): goTo(name)
         case .moveToList: askList(list)
         case .goToList: askSidebarList()
         case .selectAll: press(RemindersKeys.selectAll)
@@ -357,6 +357,44 @@ enum RemindersKeyActions {
         let result = AXUIElementSetAttributeValue(list, kAXSelectedRowsAttribute as CFString, [rows[target]] as CFArray)
         AXUIElementPerformAction(rows[target], "AXScrollToVisible" as CFString)
         KeysLog.note("reminders: \(step > 0 ? "j" : "k"): row \(target + 1) of \(rows.count), \(result == .success ? "selected" : "AXError \(result.rawValue)")")
+    }
+
+    /// The reminder list gets the keyboard and, with nothing selected, its first reminder
+    /// (g g's row). Only the selection and focus change, as j and k do.
+    static func landOn(_ list: AXUIElement) {
+        AXUIElementSetAttributeValue(list, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        guard RemindersKeys.selectsFirstOnLanding(selected: selectedRows(list)?.count) else { return }
+        selectEnd(list, last: false)
+        KeysLog.note("reminders: landed on a list: first reminder \((selectedRows(list) ?? []).isEmpty ? "not selected" : "selected")")
+    }
+
+    /// The reminder list shown now in Reminders' front window, and what tells it apart.
+    static func listShownNow() -> (list: AXUIElement, shown: RemindersKeys.ListShown)? {
+        guard let app = app(), let window = AXMenuNode.element(app, kAXFocusedWindowAttribute),
+              let list = reminderList(in: window, depth: 0), let rows = rows(list) else { return nil }
+        let first = rows.first(where: isReminderRow).flatMap(titleField).flatMap { AXMenuNode.string($0, kAXValueAttribute) }
+        return (list, RemindersKeys.ListShown(rows: rows.count, firstTitle: first))
+    }
+
+    /// Go To or g l: `press` switches the list; Reminders shows the new one a moment later.
+    /// It is looked for at each of `landingChecks` and landed on once it differs from the
+    /// list before (or at the last look), unless David has moved on (`landsNow`). An empty
+    /// list has no reminder list: nothing is selected and keys.log says so.
+    static func goToList(_ press: () -> Bool) {
+        let before = listShownNow()?.shown
+        guard press() else { return }
+        Task { @MainActor in
+            var waited: TimeInterval = 0
+            for check in RemindersKeys.landingChecks {
+                try? await Task.sleep(for: .milliseconds(Int((check - waited) * 1000)))
+                waited = check
+                guard let (list, shown) = listShownNow() else { continue }
+                let last = check == RemindersKeys.landingChecks.last
+                guard RemindersKeys.landsNow(before: before, now: shown, lastLook: last, focus: readFocus()) else { continue }
+                return landOn(list)
+            }
+            KeysLog.note("reminders: landed on a list: not landed (no reminders shown, or focus moved on)")
+        }
     }
 
     /// g g and G: the first or last reminder.
@@ -377,7 +415,7 @@ enum RemindersKeyActions {
             AXUIElementSetAttributeValue(focused, kAXSelectedRowsAttribute as CFString, [] as CFArray)
         case .focusList:
             guard let window = AXMenuNode.element(app, kAXFocusedWindowAttribute), let list = reminderList(in: window, depth: 0) else { return }
-            AXUIElementSetAttributeValue(list, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            landOn(list)
         case .leaveSearch:
             leaveSearch()
         }
@@ -402,7 +440,7 @@ enum RemindersKeyActions {
                 guard let window = AXMenuNode.element(app, kAXFocusedWindowAttribute), let list = reminderList(in: window, depth: 0) else {
                     return note("no reminder list to go to")
                 }
-                AXUIElementSetAttributeValue(list, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                landOn(list)
                 return note(readFocus()?.isReminderList == true ? "reminder list has the keyboard" : "focus didn't move")
             }
             note("the field never read empty; focus left there")
@@ -820,10 +858,18 @@ enum RemindersKeyActions {
                   let row = rows.first(where: { sidebarName($0) == name }) else {
                 return say("Didn't go to the list", "It's no longer in the sidebar", image: "list.bullet")
             }
-            let result = AXUIElementSetAttributeValue(sidebar, kAXSelectedRowsAttribute as CFString, [row] as CFArray)
-            AXUIElementPerformAction(row, "AXScrollToVisible" as CFString)
-            KeysLog.note("reminders: g l: sidebar row \(result == .success ? "selected" : "AXError \(result.rawValue)")")
+            goToList {
+                let result = AXUIElementSetAttributeValue(sidebar, kAXSelectedRowsAttribute as CFString, [row] as CFArray)
+                AXUIElementPerformAction(row, "AXScrollToVisible" as CFString)
+                KeysLog.note("reminders: g l: sidebar row \(result == .success ? "selected" : "AXError \(result.rawValue)")")
+                return result == .success
+            }
         }
+    }
+
+    /// g t, g a and the rest: View › Go To's item, then that list's first reminder.
+    static func goTo(_ name: String) {
+        goToList { press(RemindersKeys.goToMenu + [name]) }
     }
 
     /// The sidebar's outline in Reminders' front window, and its rows.

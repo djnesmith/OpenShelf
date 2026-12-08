@@ -746,6 +746,42 @@ struct RemindersKeysTests {
         #expect(RemindersKeyActions.dueDateUndoWaiting)
     }
 
+    /// Landing on a list (g Go To, g l, Esc to the list, Esc in search): the first reminder
+    /// is selected, as g g, unless a row is already selected; an empty list selects nothing.
+    @Test func landingOnAListSelectsTheFirstReminder() {
+        // The first reminder only with nothing selected; a selected row, or a selection
+        // that can't be read, is left.
+        #expect(RemindersKeys.selectsFirstOnLanding(selected: 0))
+        #expect(!RemindersKeys.selectsFirstOnLanding(selected: 1))
+        #expect(!RemindersKeys.selectsFirstOnLanding(selected: 3))
+        #expect(!RemindersKeys.selectsFirstOnLanding(selected: nil))
+
+        // After Go To or g l: land once the list shown differs from the one before, or at
+        // the last look; never while focus has moved off the lists.
+        let before = RemindersKeys.ListShown(rows: 9, firstTitle: "a")
+        let newList = RemindersKeys.ListShown(rows: 46, firstTitle: "b")
+        let sameCount = RemindersKeys.ListShown(rows: 9, firstTitle: "b")
+        var sidebar = Self.inList
+        sidebar.isReminderList = false
+        sidebar.isSidebar = true
+        #expect(!RemindersKeys.landsNow(before: before, now: before, lastLook: false, focus: Self.inList))
+        #expect(RemindersKeys.landsNow(before: before, now: newList, lastLook: false, focus: Self.inList))
+        #expect(RemindersKeys.landsNow(before: before, now: sameCount, lastLook: false, focus: Self.inList))
+        #expect(RemindersKeys.landsNow(before: before, now: before, lastLook: true, focus: Self.inList))
+        #expect(RemindersKeys.landsNow(before: nil, now: newList, lastLook: false, focus: sidebar))
+        var search = Self.inList
+        search.role = "AXTextField"
+        search.subrole = "AXSearchField"
+        #expect(!RemindersKeys.landsNow(before: before, now: newList, lastLook: true, focus: search))
+        var title = Self.inList
+        title.role = "AXTextField"
+        #expect(!RemindersKeys.landsNow(before: before, now: newList, lastLook: true, focus: title))
+        var editing = Self.inList
+        editing.isEditable = true
+        #expect(!RemindersKeys.landsNow(before: before, now: newList, lastLook: true, focus: editing))
+        #expect(!RemindersKeys.landsNow(before: before, now: newList, lastLook: true, focus: nil))
+    }
+
     /// u right after a typed date: when it puts the old date back, and when it doesn't.
     @Test func uUndoesATypedDateRightAfter() {
         let calendar = SnoozeTimeTests.calendar
