@@ -791,7 +791,14 @@ struct RemindersKeysTests {
         var dialogWindow = window
         dialogWindow.windowIsStandard = false
         #expect(!RemindersKeys.landsNow(before: before, now: newList, lastLook: true, focus: dialogWindow))
-        // A key on the window itself still goes to Reminders (only landing moves focus).
+        var windowSheet = window
+        windowSheet.hasSheetOrPopover = true
+        #expect(!RemindersKeys.landsNow(before: before, now: newList, lastLook: true, focus: windowSheet))
+        var windowSearch = window
+        windowSearch.role = "AXTextField"
+        windowSearch.subrole = "AXSearchField"
+        #expect(!RemindersKeys.landsNow(before: before, now: newList, lastLook: true, focus: windowSearch))
+        // Without a landing, a key on the window itself still goes to Reminders.
         #expect(RemindersKeys.refusal(window, modifiers: []) == "focus is AXWindow, not the reminder list")
         var otherApp = Self.inList
         otherApp.hasKeyboard = false
@@ -799,6 +806,144 @@ struct RemindersKeysTests {
         var sheet = Self.inList
         sheet.hasSheetOrPopover = true
         #expect(!RemindersKeys.landsNow(before: before, now: newList, lastLook: true, focus: sheet))
+    }
+
+    /// Right after Go To, Reminders leaves focus on its window: while the new list lands, a
+    /// key there is taken (not lost, not sent to Reminders) and waits for the list; every
+    /// other block holds.
+    @Test func keysRightAfterGoToWaitForTheNewList() {
+        var window = Self.inList
+        window.role = "AXWindow"
+        window.isReminderList = false
+        window.selectedCount = 0
+        #expect(RemindersKeys.refusal(window, modifiers: [], landing: true) == nil)
+        #expect(RemindersKeys.refusal(window, modifiers: []) == "focus is AXWindow, not the reminder list")
+        var behind = window
+        behind.hasKeyboard = false
+        #expect(RemindersKeys.refusal(behind, modifiers: [], landing: true) == "Reminders doesn't have the keyboard")
+        var sheet = window
+        sheet.hasSheetOrPopover = true
+        #expect(RemindersKeys.refusal(sheet, modifiers: [], landing: true) == "a sheet or popover is up")
+        var dialog = window
+        dialog.windowIsStandard = false
+        #expect(RemindersKeys.refusal(dialog, modifiers: [], landing: true) == "the window isn't a standard window")
+        #expect(RemindersKeys.refusal(window, modifiers: .other, landing: true) == "a modifier is held")
+        var search = window
+        search.role = "AXTextField"
+        search.subrole = "AXSearchField"
+        #expect(RemindersKeys.refusal(search, modifiers: [], landing: true) == "focus is AXTextField, not the reminder list")
+        var sidebar = Self.inList
+        sidebar.isReminderList = false
+        sidebar.isSidebar = true
+        #expect(RemindersKeys.refusal(sidebar, modifiers: [], landing: true) == "focus is the sidebar")
+
+        // The tap: j, k and g t on the window are taken while landing, and pass otherwise.
+        let calls = Calls()
+        var landing = true
+        let tap = RemindersKeyTap()
+        func takes(_ event: CGEvent) -> Bool {
+            tap.takes(type: .keyDown, event: event, ownPanelHasKeyboard: false, helpIsOpen: false, closeHelp: {},
+                      focus: { window }, undoWaiting: { false }, landing: { landing },
+                      perform: { calls.actions.append($0) }, escape: { calls.escapes.append($0) })
+        }
+        #expect(takes(Self.key("j")))
+        #expect(takes(Self.key("k")))
+        #expect(takes(Self.key("g")))
+        #expect(takes(Self.key("t")))
+        landing = false
+        #expect(!takes(Self.key("j")))
+        #expect(calls.actions == [.next, .previous, .goTo("Today")])
+
+        // Only the moves and the g lists wait; any other key on the window goes to Reminders.
+        landing = true
+        #expect(!takes(Self.key("x")))
+        #expect(!takes(Self.key("e")))
+        #expect(takes(Self.key("G")))
+        #expect(calls.actions == [.next, .previous, .goTo("Today"), .lastReminder])
+        #expect(RemindersKeys.waitsForLanding(.prefix("g")))
+        #expect(!RemindersKeys.waitsForLanding(.prefix("*")))
+        #expect(!RemindersKeys.waitsForLanding(.act(.delete)))
+        #expect(RemindersKeys.waitsForLanding(.act(.goToList)))
+        #expect(!RemindersKeys.waitsForLanding(.act(.undo)))
+    }
+
+    /// While a list lands, a move waits and any other key goes on; at the end the keys run in
+    /// order, the ones after a Go To wait for its list, and none runs once focus has left
+    /// the list. Never calls `perform` or reads Reminders: focus and run are stand-ins.
+    @Test func waitingKeysRunInOrderOnceTheListLands() {
+        defer {
+            RemindersKeyActions.landingSince = nil
+            RemindersKeyActions.keysWhileLanding = []
+        }
+        RemindersKeyActions.keysWhileLanding = []
+        RemindersKeyActions.landingSince = nil
+        #expect(!RemindersKeyActions.waitForLanding(.next))
+        let first = Date.now
+        RemindersKeyActions.landingSince = first
+        #expect(!RemindersKeyActions.waitForLanding(.delete))
+        #expect(RemindersKeyActions.waitForLanding(.next))
+        #expect(RemindersKeyActions.waitForLanding(.goTo("All")))
+        #expect(RemindersKeyActions.waitForLanding(.previous))
+        #expect(RemindersKeyActions.waitForLanding(.lastReminder))
+        #expect(RemindersKeyActions.keysWhileLanding == [.next, .goTo("All"), .previous, .lastReminder])
+        // After a key that waits, any key waits too, so x never acts before an earlier j.
+        #expect(RemindersKeyActions.waitForLanding(.delete))
+        RemindersKeyActions.keysWhileLanding.removeLast()
+
+        // Landed: j runs, then Go To starts the next landing; k and G wait for it.
+        var ran: [RemindersKeys.Action] = []
+        let second = first.addingTimeInterval(1)
+        RemindersKeyActions.finishLanding(first, focus: { Self.inList }, ownPanelIsUp: { false }, run: { action in
+            ran.append(action)
+            if case .goTo = action { RemindersKeyActions.landingSince = second }
+        })
+        #expect(ran == [.next, .goTo("All")])
+        #expect(RemindersKeyActions.keysWhileLanding == [.previous, .lastReminder])
+        #expect(RemindersKeyActions.landingSince == second)
+
+        // Another landing's end changes nothing.
+        RemindersKeyActions.finishLanding(first, focus: { Self.inList }, ownPanelIsUp: { false }, run: { ran.append($0) })
+        #expect(ran.count == 2)
+
+        // That list is empty or David has gone on: focus is the window, or another app; the
+        // keys are dropped, none runs.
+        var window = Self.inList
+        window.role = "AXWindow"
+        RemindersKeyActions.finishLanding(second, focus: { window }, ownPanelIsUp: { false }, run: { ran.append($0) })
+        #expect(ran.count == 2)
+        #expect(RemindersKeyActions.keysWhileLanding.isEmpty)
+        #expect(!RemindersKeyActions.landing)
+        RemindersKeyActions.landingSince = first
+        RemindersKeyActions.keysWhileLanding = [.next]
+        var otherApp = Self.inList
+        otherApp.hasKeyboard = false
+        RemindersKeyActions.finishLanding(first, focus: { otherApp }, ownPanelIsUp: { false }, run: { ran.append($0) })
+        #expect(ran.count == 2)
+
+        // A key that opens one of OpenShelf's panels (b's Due Date prompt): the keys after it
+        // are dropped, never typed at Reminders.
+        var panelUp = false
+        RemindersKeyActions.landingSince = first
+        RemindersKeyActions.keysWhileLanding = [.next, .dueDate, .priority("Medium")]
+        RemindersKeyActions.finishLanding(first, focus: { Self.inList }, ownPanelIsUp: { panelUp }, run: { action in
+            ran.append(action)
+            if action == .dueDate { panelUp = true }
+        })
+        #expect(Array(ran.dropFirst(2)) == [.next, .dueDate])
+        ran = Array(ran.prefix(2))
+
+        // A Go To that waited while a typed date's undo waits still runs on the sidebar (g u
+        // on an emptied list), as the tap takes it there.
+        RemindersKeyActions.dueDateUndo = RemindersKeys.DueDateUndo(reminderID: "id", old: nil,
+                                                                    written: DateComponents(day: 1), setAt: .now)
+        defer { RemindersKeyActions.dueDateUndo = nil }
+        var sidebar = Self.inList
+        sidebar.isReminderList = false
+        sidebar.isSidebar = true
+        RemindersKeyActions.landingSince = first
+        RemindersKeyActions.keysWhileLanding = [.goTo("Urgent"), .next]
+        RemindersKeyActions.finishLanding(first, focus: { sidebar }, ownPanelIsUp: { false }, run: { ran.append($0) })
+        #expect(Array(ran.dropFirst(2)) == [.goTo("Urgent")])
     }
 
     /// u right after a typed date: when it puts the old date back, and when it doesn't.

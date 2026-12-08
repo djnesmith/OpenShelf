@@ -72,6 +72,7 @@ final class RemindersKeyTap {
                helpIsOpen: Bool = MailKeyHelp.reminders.isOpen, closeHelp: @MainActor () -> Void = { MailKeyHelp.reminders.close() },
                focus: @MainActor () -> RemindersKeys.Focus? = RemindersKeyActions.readFocus,
                undoWaiting: @MainActor () -> Bool = { RemindersKeyActions.dueDateUndoWaiting },
+               landing: @MainActor () -> Bool = { RemindersKeyActions.landing },
                perform: @escaping @MainActor (RemindersKeys.Action) -> Void = { action in DispatchQueue.main.async { MainActor.assumeIsolated { RemindersKeyActions.perform(action) } } },
                escape: @escaping @MainActor (RemindersKeys.EscapePlan) -> Void = { plan in DispatchQueue.main.async { MainActor.assumeIsolated { RemindersKeyActions.escape(plan) } } }) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
@@ -120,7 +121,8 @@ final class RemindersKeyTap {
         pending = nil
         guard outcome != .pass else { return false }
         let offList = RemindersKeys.takenOffTheList(outcome) && undoWaiting()
-        if let refusal = RemindersKeys.refusal(focus(), modifiers: modifiers, undoWaiting: offList) {
+        if let refusal = RemindersKeys.refusal(focus(), modifiers: modifiers, undoWaiting: offList,
+                                                     landing: landing() && RemindersKeys.waitsForLanding(outcome)) {
             passed(refusal)
             return false
         }
@@ -163,6 +165,14 @@ enum RemindersKeyActions {
     private(set) static var changingKeys = 0
     /// A typed date is being written: u waits for it rather than press Reminders' Undo.
     private static var settingDueDate = false
+    /// Since when Go To or g l waits for its new list (`goToList`); set by tests too.
+    static var landingSince: Date?
+    /// Keys that wait for a landing list: run in order once it has. Set by tests too.
+    static var keysWhileLanding: [RemindersKeys.Action] = []
+    /// A list is landing: until `finishLanding`, which the landing's task always runs once it
+    /// has landed or after its last look (0.8 s after Go To or g l).
+    static var landing: Bool { landingSince != nil }
+
     /// ⇧B's clear, for u: one level. Set by tests too.
     static var clearUndo: RemindersKeys.ClearUndo?
 
@@ -268,7 +278,8 @@ enum RemindersKeyActions {
     }
 
     /// Reminders as the key rule needs it; nil when it can't be read. Reads the role first:
-    /// anywhere but an outline or the search field (typing in a field), nothing more is read.
+    /// anywhere but an outline, the window itself or the search field (typing in a field),
+    /// nothing more is read.
     static func readFocus() -> RemindersKeys.Focus? {
         guard let reminders = RemindersApp.running, let app = app(),
               let focused = AXMenuNode.element(app, kAXFocusedUIElementAttribute) else { return nil }
@@ -281,7 +292,7 @@ enum RemindersKeyActions {
         focus.hasKeyboard = hasKeyboard(pid: reminders.processIdentifier)
         focus.windowIsStandard = window.flatMap { AXMenuNode.string($0, kAXSubroleAttribute) } == kAXStandardWindowSubrole
         // The search field: the sheet walk waits for leaveSearch, off the typing path.
-        guard role != nil, !RemindersKeys.isSearchField(focus) else { return focus }
+        guard !RemindersKeys.isSearchField(focus) else { return focus }
         focus.hasSheetOrPopover = MailKeyTap.hasSheetOrPopover(app)
         // The window itself (after Go To): nothing more to read.
         guard role == "AXOutline" else { return focus }
@@ -307,6 +318,7 @@ enum RemindersKeyActions {
     }
 
     static func perform(_ action: RemindersKeys.Action) {
+        if waitForLanding(action) { return }
         if keyActed(action) {
             KeysLog.note("reminders: clear due date: u during the watch: dropped, another key came")
             say("Undo not pressed", "Another key came before Reminders' Undo showed the clear", image: "calendar")
@@ -385,7 +397,12 @@ enum RemindersKeyActions {
     static func goToList(_ press: () -> Bool) {
         let before = listShownNow()?.shown
         guard press() else { return }
+        let since = Date.now
+        landingSince = since
         Task { @MainActor in
+            // The keys that waited run once it has landed, or failed to: then each is
+            // refused as it would be without the wait (keys.log says why).
+            defer { finishLanding(since) }
             var waited: TimeInterval = 0
             for check in RemindersKeys.landingChecks {
                 try? await Task.sleep(for: .milliseconds(Int((check - waited) * 1000)))
@@ -396,6 +413,43 @@ enum RemindersKeyActions {
                 return landOn(list)
             }
             KeysLog.note("reminders: landed on a list: not landed (no reminders shown, or focus moved on)")
+        }
+    }
+
+    /// Typed while a list lands, a move or a g list waits for it (true); so does any key
+    /// after one that waits, to keep the order typed. Any other key goes on as usual (false).
+    static func waitForLanding(_ action: RemindersKeys.Action) -> Bool {
+        guard landing, RemindersKeys.waitsForLanding(.act(action)) || !keysWhileLanding.isEmpty else { return false }
+        keysWhileLanding.append(action)
+        KeysLog.note("reminders: landed on a list: a key waits for it")
+        return true
+    }
+
+    /// The end of a landing: the keys that waited run in order, each checked first as the
+    /// tap checks a key, against focus now. Once one is refused (an empty list, another app,
+    /// a sheet, a title, or a key before it opened one of OpenShelf's panels: the Due Date
+    /// prompt, the list picker, the key list) it and every key after it are dropped. A Go To
+    /// among them starts a new landing: the keys after it wait for that.
+    static func finishLanding(_ since: Date, focus: @MainActor () -> RemindersKeys.Focus? = readFocus,
+                              ownPanelIsUp: @MainActor () -> Bool = { NSApp.keyWindow != nil || MailKeyHelp.reminders.isOpen },
+                              run: @MainActor (RemindersKeys.Action) -> Void = perform) {
+        guard landingSince == since else { return }
+        landingSince = nil
+        let waiting = keysWhileLanding
+        keysWhileLanding = []
+        guard !waiting.isEmpty else { return }
+        KeysLog.note("reminders: landed on a list: \(waiting.count) waiting key(s)")
+        for (index, action) in waiting.enumerated() {
+            if landing {
+                keysWhileLanding += waiting[index...]
+                return KeysLog.note("reminders: landed on a list: \(waiting.count - index) key(s) wait for the next list")
+            }
+            let offList = RemindersKeys.takenOffTheList(.act(action)) && dueDateUndoWaiting
+            if let refusal = ownPanelIsUp() ? "an OpenShelf panel is up"
+                : RemindersKeys.refusal(focus(), modifiers: [], undoWaiting: offList) {
+                return KeysLog.note("reminders: landed on a list: \(waiting.count - index) waiting key(s) dropped, \(refusal)")
+            }
+            run(action)
         }
     }
 

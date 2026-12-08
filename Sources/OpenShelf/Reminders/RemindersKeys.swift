@@ -137,13 +137,17 @@ enum RemindersKeys {
     /// while a typed date can still be undone is taken on any outline, the sidebar's or one
     /// Reminders emptied when the date moved the reminder out of it (David, 2026-12-08, Today: "it disappeared ... when i hit u it
     /// didn't come back"; keys.log: "focus is not the reminder list").
-    static func refusal(_ focus: Focus?, modifiers: MailKeys.Modifiers, undoWaiting: Bool = false) -> String? {
+    /// `landing`: after Go To or g l, while OpenShelf waits for the new list, Reminders has
+    /// focus on its window; a key that waits for the list (`waitsForLanding`) is taken there
+    /// too, never sent to Reminders, and run once the list has landed if focus is on it.
+    static func refusal(_ focus: Focus?, modifiers: MailKeys.Modifiers, undoWaiting: Bool = false, landing: Bool = false) -> String? {
         guard let focus else { return "focus can't be read" }
         guard focus.hasKeyboard else { return "Reminders doesn't have the keyboard" }
         guard modifiers.isEmpty || modifiers == .shift else { return "a modifier is held" }
         guard !focus.hasSheetOrPopover else { return "a sheet or popover is up" }
         guard focus.windowIsStandard else { return "the window isn't a standard window" }
         guard !focus.isEditable else { return "focus is editable" }
+        if landing, focus.role == "AXWindow" { return nil }
         guard focus.role == "AXOutline" else { return "focus is \(focus.role ?? "nothing"), not the reminder list" }
         if undoWaiting { return nil }
         guard focus.isReminderList else { return focus.isSidebar ? "focus is the sidebar" : "focus is not the reminder list" }
@@ -429,6 +433,17 @@ enum RemindersKeys {
         }
     }
 
+    /// The keys that, typed while a list lands, wait for it (David, 2026-12-08: "a j, k or g
+    /// typed in the short time after Go To ... must not be lost or sent to Reminders"): the
+    /// moves, the g lists and g l. On the window any other key goes to Reminders, as it
+    /// would without a landing.
+    static func waitsForLanding(_ outcome: Outcome) -> Bool {
+        switch outcome {
+        case .prefix("g"), .act(.next), .act(.previous), .act(.firstReminder), .act(.lastReminder), .act(.goTo), .act(.goToList): true
+        default: false
+        }
+    }
+
     /// What is taken on any outline while a typed date's undo waits (`refusal`'s
     /// `undoWaiting`): u and z, and g with View › Go To, so g u on an emptied list is still
     /// Go To Urgent, never the undo.
@@ -687,8 +702,7 @@ enum RemindersKeys {
     /// so the next g or j passed until the list got the keyboard. Never once David has moved
     /// on (search, a title, a new reminder, another app, a sheet); focus is left there.
     static func landsNow(before: ListShown?, now: ListShown, lastLook: Bool, focus: Focus?) -> Bool {
-        guard let focus, focus.role == "AXOutline" || focus.role == "AXWindow", focus.hasKeyboard, !focus.isEditable,
-              !focus.hasSheetOrPopover, focus.windowIsStandard else { return false }
+        guard refusal(focus, modifiers: [], undoWaiting: true, landing: true) == nil else { return false }
         return lastLook || now != before
     }
 
