@@ -529,6 +529,59 @@ struct RemindersKeysTests {
         #expect(RemindersKeys.logLine(.set("Fri")) == "set")
     }
 
+    /// u while a typed date can be undone is taken on an outline that isn't the reminder
+    /// list: Today emptied when the date moved its reminder out (David, 2026-12-08), or the
+    /// sidebar. Typing, a sheet, another window or a modifier still pass it to Reminders.
+    @Test func uIsTakenOnAnEmptiedListWhileATypedDateCanBeUndone() {
+        var emptied = Self.inList
+        emptied.isReminderList = false
+        emptied.selectedCount = 0
+        #expect(RemindersKeys.refusal(emptied, modifiers: []) == "focus is not the reminder list")
+        #expect(RemindersKeys.refusal(emptied, modifiers: [], undoWaiting: true) == nil)
+        var sidebar = emptied
+        sidebar.isSidebar = true
+        #expect(RemindersKeys.refusal(sidebar, modifiers: [], undoWaiting: true) == nil)
+        var typing = emptied
+        typing.role = "AXTextField"
+        #expect(RemindersKeys.refusal(typing, modifiers: [], undoWaiting: true) == "focus is AXTextField, not the reminder list")
+        var editable = emptied
+        editable.isEditable = true
+        #expect(RemindersKeys.refusal(editable, modifiers: [], undoWaiting: true) == "focus is editable")
+        var sheet = emptied
+        sheet.hasSheetOrPopover = true
+        #expect(RemindersKeys.refusal(sheet, modifiers: [], undoWaiting: true) == "a sheet or popover is up")
+        var dialog = emptied
+        dialog.windowIsStandard = false
+        #expect(RemindersKeys.refusal(dialog, modifiers: [], undoWaiting: true) == "the window isn't a standard window")
+        #expect(RemindersKeys.refusal(emptied, modifiers: .other, undoWaiting: true) == "a modifier is held")
+    }
+
+    /// The tap: only u and z get the emptied-list exception, and only while an undo waits.
+    @Test func onlyUAndZAreTakenOffTheListWhileAnUndoWaits() {
+        var emptied = Self.inList
+        emptied.isReminderList = false
+        emptied.selectedCount = 0
+        let calls = Calls()
+        var waiting = true
+        let tap = RemindersKeyTap()
+        func takes(_ event: CGEvent) -> Bool {
+            tap.takes(type: .keyDown, event: event, ownPanelHasKeyboard: false, helpIsOpen: false, closeHelp: {},
+                      focus: { emptied }, undoWaiting: { waiting }, perform: { calls.actions.append($0) }, escape: { calls.escapes.append($0) })
+        }
+        #expect(takes(Self.key("u")))
+        #expect(takes(Self.key("z")))
+        for key in ["j", "x", "e", "b"] {
+            #expect(!takes(Self.key(key)), "\(key)")
+        }
+        // g isn't taken there, so the u after it is the undo, not g u (Urgent).
+        #expect(!takes(Self.key("g")))
+        #expect(takes(Self.key("u")))
+        // No undo waiting: u goes to Reminders too.
+        waiting = false
+        #expect(!takes(Self.key("u")))
+        #expect(calls.actions == [.undo, .undo, .undo])
+    }
+
     /// u right after a typed date: when it puts the old date back, and when it doesn't.
     @Test func uUndoesATypedDateRightAfter() {
         let calendar = SnoozeTimeTests.calendar
@@ -538,25 +591,20 @@ struct RemindersKeysTests {
         let dateAndTime = DateComponents(timeZone: zone, year: 2026, month: 11, day: 18, hour: 9, minute: 30)
         let dateOnly = DateComponents(year: 2026, month: 11, day: 18)
         func undo(old: DateComponents?) -> RemindersKeys.DueDateUndo {
-            RemindersKeys.DueDateUndo(reminderID: "id", title: "t", old: old, written: written, setAt: setAt)
+            RemindersKeys.DueDateUndo(reminderID: "id", old: old, written: written, setAt: setAt)
         }
         func refusal(_ due: DateComponents?, completed: Bool = false, repeats: Bool = false) -> String? {
             RemindersKeys.dueDateUndoRefusal(.init(listName: "Home", completed: completed, repeats: repeats, due: due), written: written)
         }
 
-        func undoes(_ seconds: TimeInterval, same: Bool = true, rowLeft: Bool = false, _ record: RemindersKeys.DueDateUndo? = nil) -> Bool {
-            RemindersKeys.undoesDueDate(record ?? undo(old: nil), now: setAt.addingTimeInterval(seconds), sameReminderSelected: same, rowLeftList: rowLeft)
-        }
-        // Within the minute, the same reminder selected: u puts the old date back.
-        #expect(undoes(5))
-        // Its row left the list (moved out of Today, or rebuilt): still the same reminder.
-        #expect(undoes(5, same: false, rowLeft: true))
-        // Selection moved with the row still there, the window ended, or nothing typed:
-        // u is Reminders' own Undo.
-        #expect(!undoes(5, same: false))
-        #expect(!undoes(60))
-        #expect(!undoes(-1))
-        #expect(!RemindersKeys.undoesDueDate(nil, now: setAt, sameReminderSelected: true, rowLeftList: false))
+        // Within the minute u puts the old date back, whatever is selected now: the
+        // reminder may have left the list shown. After it, or with nothing typed, u is
+        // Reminders' own Undo. (Any other key ends the window before u: endDueDateUndo.)
+        #expect(RemindersKeys.undoesDueDate(undo(old: nil), now: setAt.addingTimeInterval(5)))
+        #expect(RemindersKeys.undoesDueDate(undo(old: dateOnly), now: setAt.addingTimeInterval(59)))
+        #expect(!RemindersKeys.undoesDueDate(undo(old: nil), now: setAt.addingTimeInterval(60)))
+        #expect(!RemindersKeys.undoesDueDate(undo(old: nil), now: setAt.addingTimeInterval(-1)))
+        #expect(!RemindersKeys.undoesDueDate(nil, now: setAt))
 
         // The write back: date to date, none to date (back to none), date-only kept date-only.
         for old in [dateAndTime, dateOnly] {
@@ -578,6 +626,8 @@ struct RemindersKeysTests {
         #expect(RemindersKeys.clearIsUndoable(before: nil, after: "Undo Due Date Change"))
         #expect(RemindersKeys.clearIsUndoable(before: "Undo Add Reminder", after: "Undo Due Date Change"))
         #expect(!RemindersKeys.clearIsUndoable(before: "Undo Add Reminder", after: "Undo Add Reminder"))
+        // Reminders' title for a clear, even when an earlier date change left the same one.
+        #expect(RemindersKeys.clearIsUndoable(before: "Undo Due Date Change", after: "Undo Due Date Change"))
         #expect(!RemindersKeys.clearIsUndoable(before: nil, after: nil))
 
         // The reminder still has the date written: it may be put back.

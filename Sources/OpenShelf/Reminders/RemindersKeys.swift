@@ -131,8 +131,11 @@ enum RemindersKeys {
     /// Why a key goes to Reminders, or nil when it is taken. Taken only while the reminders
     /// outline itself has the keyboard: typing in a title or notes moves focus to a text
     /// field (Check Reminders look 3), and a Reminders dialog or popover takes it too.
-    /// Anything unread passes.
-    static func refusal(_ focus: Focus?, modifiers: MailKeys.Modifiers) -> String? {
+    /// Anything unread passes. `undoWaiting`: u or z while a typed date can still be undone
+    /// is taken on any outline, the sidebar's or one Reminders emptied when the date moved
+    /// the reminder out of it (David, 2026-12-08, Today: "it disappeared ... when i hit u it
+    /// didn't come back"; keys.log: "focus is not the reminder list").
+    static func refusal(_ focus: Focus?, modifiers: MailKeys.Modifiers, undoWaiting: Bool = false) -> String? {
         guard let focus else { return "focus can't be read" }
         guard focus.hasKeyboard else { return "Reminders doesn't have the keyboard" }
         guard modifiers.isEmpty || modifiers == .shift else { return "a modifier is held" }
@@ -140,6 +143,7 @@ enum RemindersKeys {
         guard focus.windowIsStandard else { return "the window isn't a standard window" }
         guard !focus.isEditable else { return "focus is editable" }
         guard focus.role == "AXOutline" else { return "focus is \(focus.role ?? "nothing"), not the reminder list" }
+        if undoWaiting { return nil }
         guard focus.isReminderList else { return focus.isSidebar ? "focus is the sidebar" : "focus is not the reminder list" }
         return nil
     }
@@ -401,7 +405,6 @@ enum RemindersKeys {
     /// own Undo doesn't see an EventKit write, so OpenShelf puts the old date back itself.
     struct DueDateUndo: Equatable {
         var reminderID: String
-        var title: String
         var old: DateComponents?
         var written: DateComponents
         var setAt: Date
@@ -410,12 +413,13 @@ enum RemindersKeys {
     /// How long after a typed date u still undoes it.
     static let dueDateUndoWindow: TimeInterval = 60
 
-    /// Whether u puts the old date back: within the window, with the same reminder alone
-    /// selected, or its row gone from the list (a new date can move it out of Today, or
-    /// rebuild its row). Any other key OpenShelf acts on ends the window before u is read
-    /// (`RemindersKeyActions.endDueDateUndo`).
-    static func undoesDueDate(_ undo: DueDateUndo?, now: Date, sameReminderSelected: Bool, rowLeftList: Bool) -> Bool {
-        guard let undo, sameReminderSelected || rowLeftList else { return false }
+    /// Whether u puts the old date back: within the window, whatever is selected now (a new
+    /// date can move the reminder out of the list shown, and David may click it in All to
+    /// see it). The reminder is found by its EventKit ID, and a date changed since is never
+    /// overwritten (`dueDateUndoRefusal`). Any other key OpenShelf acts on ends the window
+    /// before u is read (`RemindersKeyActions.endDueDateUndo`); a click does not.
+    static func undoesDueDate(_ undo: DueDateUndo?, now: Date) -> Bool {
+        guard let undo else { return false }
         let since = now.timeIntervalSince(undo.setAt)
         return since >= 0 && since < dueDateUndoWindow
     }
@@ -450,9 +454,10 @@ enum RemindersKeys {
     }
 
     /// Whether ⇧B's clear is on Reminders' own Undo: Edit's Undo is on after the press and
-    /// its title is new (an older "Undo …" left on doesn't count).
+    /// reads "Undo Due Date Change" (seen after a clear, 2026-12-08 keys.log), or is new.
+    /// An older, other "Undo …" left on doesn't count.
     static func clearIsUndoable(before: String?, after: String?) -> Bool {
-        after != nil && after != before
+        after == "Undo Due Date Change" || (after != nil && after != before)
     }
 
     /// How the toast says a due date: "Fri, Dec 12 at 2:00 PM", "Fri, Dec 12", or "no date".
