@@ -113,7 +113,8 @@ final class RemindersKeyTap {
             let plan = RemindersKeys.escapePlan(focus(), modifiers: modifiers)
             guard plan != .pass else { return false }
             escape(plan)
-            return true
+            // In the search field the Esc still goes to Reminders, which clears the search.
+            return plan != .leaveSearch
         }
         let outcome = RemindersKeys.outcome(for: key, pending: pending)
         pending = nil
@@ -257,24 +258,27 @@ enum RemindersKeyActions {
     }
 
     /// Reminders as the key rule needs it; nil when it can't be read. Reads the role first:
-    /// anywhere but an outline (typing in a field), nothing more is read.
+    /// anywhere but an outline or the search field (typing in a field), nothing more is read.
     static func readFocus() -> RemindersKeys.Focus? {
         guard let reminders = RemindersApp.running, let app = app(),
               let focused = AXMenuNode.element(app, kAXFocusedUIElementAttribute) else { return nil }
         let role = AXMenuNode.string(focused, kAXRoleAttribute)
         var focus = RemindersKeys.Focus(hasKeyboard: true, role: role, isEditable: false, isReminderList: false,
                                         windowIsStandard: true, hasSheetOrPopover: false)
+        focus.subrole = AXMenuNode.string(focused, kAXSubroleAttribute)
+        guard role == "AXOutline" || RemindersKeys.isSearchField(focus) else { return focus }
+        let window = AXMenuNode.element(app, kAXFocusedWindowAttribute)
+        focus.hasKeyboard = hasKeyboard(pid: reminders.processIdentifier)
+        focus.windowIsStandard = window.flatMap { AXMenuNode.string($0, kAXSubroleAttribute) } == kAXStandardWindowSubrole
+        // The search field: the sheet walk waits for leaveSearch, off the typing path.
         guard role == "AXOutline" else { return focus }
+        focus.hasSheetOrPopover = MailKeyTap.hasSheetOrPopover(app)
         var editable: CFTypeRef?
         AXUIElementCopyAttributeValue(focused, "AXEditable" as CFString, &editable)
-        let window = AXMenuNode.element(app, kAXFocusedWindowAttribute)
         let kind = outlineKind(focused)
-        focus.hasKeyboard = hasKeyboard(pid: reminders.processIdentifier)
         focus.isEditable = (editable as? Bool) ?? false
         focus.isReminderList = kind == .reminders
         focus.isSidebar = kind == .sidebar
-        focus.windowIsStandard = window.flatMap { AXMenuNode.string($0, kAXSubroleAttribute) } == kAXStandardWindowSubrole
-        focus.hasSheetOrPopover = MailKeyTap.hasSheetOrPopover(app)
         focus.selectedCount = selectedRows(focused)?.count ?? 0
         return focus
     }
@@ -361,6 +365,34 @@ enum RemindersKeyActions {
         case .focusList:
             guard let window = AXMenuNode.element(app, kAXFocusedWindowAttribute), let list = reminderList(in: window, depth: 0) else { return }
             AXUIElementSetAttributeValue(list, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        case .leaveSearch:
+            leaveSearch()
+        }
+    }
+
+    /// After Reminders' own Esc has cleared the search, the reminder list gets the keyboard
+    /// (which list it then shows, the one before the search, is not yet seen). Checked every
+    /// 25 ms for up to 500 ms: the Esc rule must still hold and the field must read empty,
+    /// so a field with text (a key typed after the Esc) is never left. keys.log says what
+    /// happened, never the text.
+    private static func leaveSearch() {
+        func note(_ text: String) { KeysLog.note("reminders: Esc in search: \(text)") }
+        Task { @MainActor in
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(25))
+                guard let app = app(), let focus = readFocus(),
+                      let field = AXMenuNode.element(app, kAXFocusedUIElementAttribute) else { return note("focus can't be read") }
+                guard RemindersKeys.escapePlan(focus, modifiers: []) == .leaveSearch, !MailKeyTap.hasSheetOrPopover(app) else {
+                    return note("focus already left the field")
+                }
+                guard AXMenuNode.string(field, kAXValueAttribute) == "" else { continue }
+                guard let window = AXMenuNode.element(app, kAXFocusedWindowAttribute), let list = reminderList(in: window, depth: 0) else {
+                    return note("no reminder list to go to")
+                }
+                AXUIElementSetAttributeValue(list, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                return note(readFocus()?.isReminderList == true ? "reminder list has the keyboard" : "focus didn't move")
+            }
+            note("the field never read empty; focus left there")
         }
     }
 

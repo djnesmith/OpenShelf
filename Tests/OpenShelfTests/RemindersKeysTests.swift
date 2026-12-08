@@ -104,6 +104,47 @@ struct RemindersKeysTests {
         #expect(RemindersKeys.escapePlan(nil, modifiers: []) == .pass)
     }
 
+    /// Esc in Reminders' search field, empty or not (the plan never reads the text): the
+    /// plan to leave it, and the Esc still passed on to Reminders, which clears it. The
+    /// focus move itself needs the real app. Any other text field keeps Reminders' Esc.
+    @Test func escapeInTheSearchFieldPlansToLeaveIt() {
+        var search = Self.inList
+        search.role = "AXTextField"
+        search.subrole = "AXSearchField"
+        search.isReminderList = false
+        search.selectedCount = 0
+        #expect(RemindersKeys.escapePlan(search, modifiers: []) == .leaveSearch)
+        // A title or notes field, a sheet, a popover, another window or a modifier: Reminders' Esc.
+        var title = search
+        title.subrole = nil
+        #expect(RemindersKeys.escapePlan(title, modifiers: []) == .pass)
+        var notes = search
+        notes.role = "AXTextArea"
+        #expect(RemindersKeys.escapePlan(notes, modifiers: []) == .pass)
+        var sheet = search
+        sheet.hasSheetOrPopover = true
+        #expect(RemindersKeys.escapePlan(sheet, modifiers: []) == .pass)
+        var dialog = search
+        dialog.windowIsStandard = false
+        #expect(RemindersKeys.escapePlan(dialog, modifiers: []) == .pass)
+        var behind = search
+        behind.hasKeyboard = false
+        #expect(RemindersKeys.escapePlan(behind, modifiers: []) == .pass)
+        #expect(RemindersKeys.escapePlan(search, modifiers: .shift) == .pass)
+
+        // The tap passes that Esc on to Reminders and asks for the list after it; a typed
+        // date's undo waiting is kept (Esc changes nothing and never reaches perform).
+        let calls = Calls()
+        let record = RemindersKeys.DueDateUndo(reminderID: "id", old: nil, written: DateComponents(year: 2026, month: 11, day: 20), setAt: .now)
+        RemindersKeyActions.dueDateUndo = record
+        defer { RemindersKeyActions.dueDateUndo = nil }
+        #expect(!takes(Self.key("\u{1B}"), focus: search, calls: calls))
+        #expect(!takes(Self.key("\u{1B}"), focus: title, calls: calls))
+        #expect(calls.escapes == [.leaveSearch])
+        #expect(calls.actions.isEmpty)
+        #expect(RemindersKeyActions.dueDateUndo == record)
+    }
+
     @Test func jAndKSkipHeadersAndTheNewReminderRow() {
         // Two header rows, two reminders, a section row, a reminder, the empty
         // new-reminder row and an empty row.

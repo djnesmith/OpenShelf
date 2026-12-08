@@ -114,6 +114,8 @@ enum RemindersKeys {
         var hasKeyboard: Bool
         /// The app's focused element's role.
         var role: String?
+        /// Its subrole: "AXSearchField" for a search field.
+        var subrole: String? = nil
         var isEditable: Bool
         /// The focused element is the reminders outline (its rows hold
         /// TTRMRemindersListCellView), not the sidebar's.
@@ -164,14 +166,28 @@ enum RemindersKeys {
         action == .next || action == .previous
     }
 
-    enum EscapePlan: Equatable { case pass, focusList, clearSelection }
+    enum EscapePlan: Equatable {
+        case pass, focusList, clearSelection
+        /// In the search field: the Esc goes on to Reminders, which clears the search and
+        /// keeps focus there (David's hands, 2026-12-08); then the reminder list gets it.
+        case leaveSearch
+    }
+
+    /// Whether focus is Reminders' toolbar search field: an AXTextField with subrole
+    /// AXSearchField (Check Reminders, every look: AXToolbar > AXGroup > AXTextField
+    /// AXSearchField; a title field has no subrole, look 3).
+    static func isSearchField(_ focus: Focus) -> Bool {
+        focus.role == "AXTextField" && focus.subrole == "AXSearchField"
+    }
 
     /// Esc: in the reminder list with several selected, select none; in the sidebar, give
-    /// the reminder list the keyboard. Anything else (typing, a dialog, a popover, one
-    /// selected) is Reminders' Esc.
+    /// the reminder list the keyboard; in the search field, empty or not, Reminders' Esc
+    /// and then the reminder list (David, 2026-12-08: "so you do not need Tab"). Anything
+    /// else (typing in another field, a dialog, a popover, one selected) is Reminders' Esc.
     static func escapePlan(_ focus: Focus?, modifiers: MailKeys.Modifiers) -> EscapePlan {
-        guard let focus, focus.hasKeyboard, modifiers.isEmpty, !focus.hasSheetOrPopover, focus.windowIsStandard,
-              !focus.isEditable, focus.role == "AXOutline" else { return .pass }
+        guard let focus, focus.hasKeyboard, modifiers.isEmpty, !focus.hasSheetOrPopover, focus.windowIsStandard else { return .pass }
+        if isSearchField(focus) { return .leaveSearch }
+        guard !focus.isEditable, focus.role == "AXOutline" else { return .pass }
         if focus.isReminderList { return focus.selectedCount > 1 ? .clearSelection : .pass }
         return focus.isSidebar ? .focusList : .pass
     }
