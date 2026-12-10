@@ -89,13 +89,17 @@ enum WheelSearch {
         index == 0 || !(text[index - 1].isLetter || text[index - 1].isNumber)
     }
 
-    /// Other words people type for a wedge.
+    /// Other words people type for a wedge: a format's file extension and
+    /// its common other names, and what the Share menu offers.
     static func keywords(for command: WheelCommand) -> [String] {
         switch command {
         case .text(.tool(let tool)): textKeywords[tool] ?? []
         case .text(.convert(let format)): [format.title, format.fileExtension]
         case .text(.edit): ["vim", "editor", "window"]
-        case .convert(let format): [format.fileExtension, format == .jpg ? "jpeg" : nil, format == .md ? "markdown" : nil].compactMap { $0 }
+        case .convert(let format):
+            [format.fileExtension, format == .jpg ? "jpeg" : nil, format == .md ? "markdown" : nil, format == .icns || format == .ico ? "icon" : nil].compactMap { $0 }
+        // Share opens the menu that holds these, so typing one finds it.
+        case .action(.share): ["AirDrop", "Messages", "Mail"]
         case .text, .action, .tool: []
         }
     }

@@ -7,13 +7,17 @@ extension MediaTools {
     // MARK: Still frame
 
     /// Saves the frame shown at `seconds` as a full-size image beside the video,
-    /// e.g. "Clip Frame 12.5s.png".
+    /// e.g. "Clip Frame 12.5s.png". With no time, or one past the end, the
+    /// frame is a second in (see `MediaLoading.posterTime`) or the last one.
     static func stillFrame(
         _ url: URL,
-        at seconds: Double,
+        at requested: Double?,
         as type: UTType = .png,
         tools: ExternalTools = .current
     ) async throws -> URL {
+        let basics = try await MediaLoading.basics(of: url, tools: tools)
+        guard basics.hasVideo else { throw MediaToolError.noVideo(url) }
+        let seconds = stillFrameTime(requested, duration: basics.duration)
         let image = try await frame(of: url, at: seconds, maximumSize: nil, tools: tools)
         let pathExtension = type.preferredFilenameExtension ?? "png"
         let destination = OutputNaming.destination(for: url, suffix: stillFrameSuffix(seconds), pathExtension: pathExtension)
@@ -36,6 +40,13 @@ extension MediaTools {
         } fallback: { ffmpeg in
             try await MediaLoading.frame(of: url, at: seconds, maximumSize: maximumSize ?? 16_384, ffmpeg: ffmpeg)
         }
+    }
+
+    /// The moment a still is taken from: `requested`, kept inside the video
+    /// (a frame at the very end doesn't exist), or a second in without one.
+    static func stillFrameTime(_ requested: Double?, duration: Double) -> Double {
+        guard let requested else { return MediaLoading.posterTime(duration) }
+        return min(max(requested, 0), max(duration - MediaTime.precision, 0))
     }
 
     /// "Frame 12.5s": the time in the name, without characters Finder dislikes.

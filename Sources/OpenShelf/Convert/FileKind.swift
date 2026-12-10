@@ -67,6 +67,7 @@ enum FileKind: Hashable {
     /// doesn't play itself.
     static let kindsByExtension: [String: FileKind] = {
         var kinds: [String: FileKind] = ["srt": .subtitle, "vtt": .subtitle, "ass": .subtitle, "ssa": .subtitle, "rtfd": .document, "pages": .document]
+        // Archives macOS's tar unpacks, whatever types this Mac declares.
         for ext in ["tzst", "7z", "txz"] { kinds[ext] = .archive }
         for ext in ["json", "yaml", "yml", "xml", "plist", "parquet", "sqlite", "sqlite3", "edn"] { kinds[ext] = .data }
         for ext in PandocConversion.markupExtensions { kinds[ext] = .document }

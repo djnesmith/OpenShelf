@@ -40,6 +40,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             if shelves.hasShelves { shelves.addToRecentShelf(urls) } else { shelves.newShelf(with: urls) }
         }
+        StorageModel.shared.beforeQuitting = { [weak self] in
+            self?.shelves.stopSaving()
+        }
         wheel.itemsProvider = { [weak self] kind, urls in
             self?.items(for: kind, urls: urls) ?? []
         }
@@ -55,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         dragMonitor.onDragEnded = { [weak self] in
             self?.wheel.dragDidEnd()
+            PromisedFiles.shared.dragDidEnd()
         }
         dragMonitor.onStep = { [weak self] direction in
             self?.wheel.step(direction)
@@ -74,7 +78,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if Preferences.shared.restoresShelves {
             shelves.restoreSavedShelves()
         }
+        PromisedFiles.shared.start(shelved: shelves.openShelves.flatMap { $0.items.map(\.url) })
         WatchedFolders.shared.start()
+        TourWindowController.tidyUpPracticeFiles()
         TourWindowController.presentIfNeeded()
     }
 
@@ -246,13 +252,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func items(for kind: WheelKind, urls: [URL], tools: ExternalTools = .current) -> [WheelItem] {
         switch kind {
         case .convert:
-            WheelOrdering.formats(ConversionCatalog.formats(for: urls, tools: tools), for: urls).map(WheelItem.convert)
+            // Without the formats hidden in Settings → Wheels.
+            WheelOrdering.formats(
+                Preferences.shared.hiddenWheelFormats.filter(ConversionCatalog.formats(for: urls, tools: tools), for: urls),
+                for: urls
+            ).map(WheelItem.convert)
         case .tools:
-            WheelOrdering.tools(FileTool.available(for: urls)).map(WheelItem.tool)
+            WheelOrdering.tools(FileTool.available(for: urls), for: urls).map(WheelItem.tool)
         case .actions:
-            FileAction.allCases
-                .filter { $0 != .addToShelf || shelves.hasShelves }
-                .map(WheelItem.action)
+            FileAction.wheelActions(hasShelves: shelves.hasShelves).map(WheelItem.action)
         }
     }
 
@@ -261,6 +269,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// - Parameter sourceShelfID: The shelf `urls` were dragged or selected
     ///   from, if any; a conversion or tool's results are added back to it.
     private func perform(_ command: WheelCommand, on urls: [URL], modifiers: NSEvent.ModifierFlags, sourceShelfID: Shelf.ID?) {
+        guard PromisedFiles.arePlaceholders(urls) else {
+            run(command, on: urls, modifiers: modifiers, sourceShelfID: sourceShelfID)
+            return
+        }
+        // Files promised by Photos, Mail or Safari: wait for them to arrive.
+        PromisedFiles.shared.deliver(urls, near: NSEvent.mouseLocation) { [weak self] received in
+            var received = received
+            if case .action = command {
+                // A shelf, the clipboard or AirDrop needs them after the
+                // received files are cleaned away.
+                received = PromisedFiles.shared.keep(received)
+            }
+            self?.run(command, on: received, modifiers: modifiers, sourceShelfID: sourceShelfID)
+        }
+    }
+
+    private func run(_ command: WheelCommand, on urls: [URL], modifiers: NSEvent.ModifierFlags, sourceShelfID: Shelf.ID?) {
         TourProgress.shared.record(.ran(command, urls, option: modifiers.contains(.option)))
         switch command {
         case .action(let action):
@@ -284,8 +309,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .addToShelf:
             shelves.addToRecentShelf(urls)
             toasts.show(Toast(systemImage: "tray.full", title: "Added to shelf", subtitle: count))
-        case .airDrop:
-            FileActions.airDrop(urls)
+        case .share:
+            SharePicker.shared.show(urls)
         case .copy:
             guard let result = FileActions.copyWithPrompt(urls), result.copiedCount > 0 else { return }
             let copied = result.copiedCount == 1 ? "1 file" : "\(result.copiedCount) files"

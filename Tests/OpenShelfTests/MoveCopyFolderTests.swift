@@ -28,7 +28,8 @@ struct MoveCopyFolderTests {
         #expect(FileActions.startingFolder(for: [file], defaults: defaults)?.path == file.deletingLastPathComponent().path)
         // One that did is.
         FileActions.rememberFolder(target, afterDoing: 1, defaults: defaults)
-        #expect(FileActions.startingFolder(for: [file], defaults: defaults)?.path == target.path)
+        // Saved as a bookmark, it resolves to the real path (/private/var, not /var).
+        #expect(FileActions.startingFolder(for: [file], defaults: defaults)?.resolvingSymlinksInPath().path == target.resolvingSymlinksInPath().path)
         // Gone (deleted, or its disk not mounted): back to where the file is.
         try FileManager.default.removeItem(at: target)
         #expect(FileActions.startingFolder(for: [file], defaults: defaults)?.path == file.deletingLastPathComponent().path)

@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 enum OutputFormat: String, CaseIterable, Hashable, Sendable {
     // Images
     case png, jpg, webp, heic, tiff, avif, bmp, gif
+    /// Icons: macOS's and Windows', made from a picture.
+    case icns, ico
     // Documents
     case pdf, docx, txt, rtf, html, md, epub, pptx, odt
     // Spreadsheets
@@ -116,11 +118,12 @@ enum OutputFormat: String, CaseIterable, Hashable, Sendable {
 /// seven are shown over two pages, in `WheelOrdering`'s order. PAGES, NUMBERS
 /// and KEY are offered only with the app installed, which does the saving.
 enum ConversionCatalog {
-    /// What folders and other files can be packed into.
-    static let archiveFormats: [OutputFormat] = [.zip, .tar, .tgz, .txz, .tzst, .sevenZip]
-
     /// The most wedges a wheel shows; conversion wheels end in ZIP.
     static let maxWedges = 12
+
+    /// What folders and other files can be packed into, written by macOS's
+    /// own zip and bsdtar. Several files go into one archive.
+    static let archiveFormats: [OutputFormat] = [.zip, .tar, .tgz, .txz, .tzst, .sevenZip]
 
     /// Formats every file in `urls` can be converted to; `WheelOrdering` orders long lists for the wheel.
     static func formats(for urls: [URL], tools: ExternalTools) -> [OutputFormat] {
@@ -159,6 +162,7 @@ enum ConversionCatalog {
             if tools.canEncodeWebP { formats.insert(.webp, at: 2) }
             if tools.cjxl != nil { formats.append(.jxl) }
             if ext == "gif" { formats.append(.apng) }
+            formats += [.icns, .ico]
         case .pdf:
             formats = [.docx, .jpg, .png, .txt, .md, .epub, .pptx, .xlsx]
             if tools.ebookConvert != nil { formats += EbookConversion.formatsForPDF }
@@ -206,6 +210,7 @@ enum ConversionCatalog {
             }
         case .subtitle:
             formats = SubtitleConversion.formats(for: url, tools: tools)
+            guard !formats.isEmpty else { return [.zip] }
         case .data:
             formats = DataConversion.formats(forExtension: ext, tools: tools) + DatabaseConversion.formats(forExtension: ext, tools: tools)
                 + EdnConversion.formats(forExtension: ext, tools: tools)
@@ -225,8 +230,9 @@ enum ConversionCatalog {
         formats.removeAll { $0.matches(extension: ext) }
         // A wheel with one too many (ODT, Word and Markdown with Pandoc):
         // ADOC gives way. Word and RTF with Pandoc and Pages have one more:
-        // TYP gives way too. Shortcuts keeps both.
-        for format in [OutputFormat.adoc, .typ] where fitsTheWheel && formats.count > maxWedges - 1 {
+        // TYP gives way too. A GIF with JXL and APNG has two too many: ICO
+        // and ICNS give way. Shortcuts keeps them all.
+        for format in [OutputFormat.adoc, .typ, .ico, .icns] where fitsTheWheel && formats.count > maxWedges - 1 {
             formats.removeAll { $0 == format }
         }
         return wheel(formats, fitsTheWheel)

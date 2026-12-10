@@ -20,9 +20,16 @@ struct EditorActions {
         finished(SaveOutcome(saved: urls))
     }
 
-    /// The same for an edit of `source`, saying why when the format had to change.
+    /// The same for edits of `sources` (in order, one output each, or every
+    /// output from one source), saying why when a format had to change.
+    func saved(_ urls: [URL], editing sources: [URL]) {
+        let note = zip(sources, urls).lazy.compactMap { KeepFormat.note(source: $0, output: $1) }.first
+        finished(SaveOutcome(saved: urls, formatNote: note))
+    }
+
+    /// The same for an edit of one `source`.
     func saved(_ urls: [URL], editing source: URL) {
-        finished(SaveOutcome(saved: urls, detail: urls.first.flatMap { KeepFormat.note(source: source, output: $0) }))
+        saved(urls, editing: [source])
     }
 }
 
@@ -187,25 +194,36 @@ struct EditorStatusLine: View {
 final class EditorWindowController: NSWindowController, NSWindowDelegate {
     private static var open: [EditorWindowController] = []
     private let model = EditorPresentation()
+    /// The files being edited, held until the window closes.
+    private var sources: [URL] = []
 
     /// Called with the files an editor wrote, and the shelf the files being
     /// edited came from, if any. Wired once at launch to add them back to
     /// that shelf when Settings → Shelves allows it.
     static var onSaved: (([URL], Shelf.ID?) -> Void)?
 
-    /// - Parameter sourceShelfID: The shelf the files being edited came
-    ///   from, if any; carried through to `onSaved` once something is written.
+    /// - Parameters:
+    ///   - sourceShelfID: The shelf the files being edited came from, if
+    ///     any; carried through to `onSaved` once something is written.
+    ///   - sources: The files being edited. Files received from another app
+    ///     are held until the editor closes (see `PromisedFiles`).
     static func present<Content: View>(
         size: CGSize,
         near location: NSPoint = NSEvent.mouseLocation,
         sourceShelfID: Shelf.ID? = nil,
+        sources: [URL] = [],
         @ViewBuilder content: (EditorActions) -> Content
     ) {
         ColorPanelPlacement.install()
         let controller = EditorWindowController(size: size)
+        controller.sources = sources
+        PromisedFiles.shared.hold(sources)
         let actions = EditorActions(
             close: { [weak controller] in controller?.dismiss() },
             finished: { [weak controller] outcome in
+                var outcome = outcome
+                // "to Desktop" when there was nowhere to save next to the originals.
+                outcome.folderName = SaveLocation.redirectedFolderName(sources: sources, saved: outcome.saved)
                 if outcome.savedAnything {
                     controller?.dismiss()
                     onSaved?(outcome.saved, sourceShelfID)
@@ -291,6 +309,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         Self.open.removeAll { $0 === self }
+        PromisedFiles.shared.release(sources)
+        sources = []
     }
 
     /// The editor most recently brought forward, if any is on screen.

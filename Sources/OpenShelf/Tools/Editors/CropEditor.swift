@@ -2,12 +2,12 @@ import SwiftUI
 import Vision
 
 /// Crops an image to a rectangle chosen with handles, an aspect preset, exact
-/// pixel dimensions, or around the subject Vision finds. Given several images, a
-/// filmstrip moves between them, and one crop can apply to all of them ("the top
-/// half") or each can have its own.
+/// pixel dimensions, or around the subject Vision finds. Given several images,
+/// a filmstrip moves between them, and one crop can apply to all of them ("the
+/// top half") or each can have its own.
 struct CropEditor: View {
     static func windowSize(for count: Int) -> CGSize {
-        CGSize(width: 440, height: count > 1 ? 600 + EditorFilmstrip.height : 600)
+        CGSize(width: 440, height: count > 1 ? 624 + EditorFilmstrip.height : 624)
     }
 
     let images: [EditableImage]
@@ -22,6 +22,8 @@ struct CropEditor: View {
     @State private var dragStart: CGRect?
     @State private var isWorking = false
     @State private var thumbnails: [CGImage]
+    /// What Crop to Subject last did, when it couldn't find a subject.
+    @State private var subjectMessage: String?
 
     private let minimumSize: CGFloat = 16
 
@@ -108,11 +110,16 @@ struct CropEditor: View {
                         Spacer(minLength: 0)
                         Button("Crop to Subject", systemImage: "viewfinder", action: cropToSubject)
                             .labelStyle(.iconOnly)
-                            .help("Crop to Subject: around what the picture is of, in the chosen aspect ratio")
+                            .disabled(isWorking)
+                            .help(isBatch && sameForAll
+                                  ? "Crop to Subject: crop each image around what it’s of, in the chosen aspect ratio"
+                                  : "Crop to Subject: around what the picture is of, in the chosen aspect ratio")
                     }
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
                 }
+
+                EditorStatusLine(message: subjectMessage, lines: 1)
             }
         }
     }
@@ -202,20 +209,34 @@ struct CropEditor: View {
         crop = CropMath.largest(ratio: value, centeredAt: CGPoint(x: crop.midX, y: crop.midY), in: bounds)
     }
 
-    /// Crops the shown image around its subject; while the images share one
-    /// crop, the others follow it like any other change.
-    private func cropToSubject() {
-        guard let subject = try? SmartCrop.subject(in: image.cgImage) else {
-            actions.failed(ConversionError.failed("No clear subject was found."))
-            return
-        }
-        crop = SmartCrop.crop(around: subject, ratio: ratio.value, in: bounds)
-    }
-
     /// Resets the shown image, or every image while they share one crop.
     private func reset() {
         ratio = .free
         crop = bounds
+        subjectMessage = nil
+    }
+
+    /// Crops around the subject Vision finds: in the shown image, or, while
+    /// several share one crop, each image around its own subject. Subjects
+    /// differ from image to image, so those crops are no longer shared. An
+    /// image without a clear subject keeps its crop, and the status says so.
+    private func cropToSubject() {
+        let targets = isBatch && sameForAll ? Array(images.indices) : [index]
+        let sources = targets.map { images[$0].cgImage }
+        let ratio = ratio.value
+        isWorking = true
+        subjectMessage = nil
+        Task.detached(priority: .userInitiated) {
+            let found = sources.map { SmartCrop.crop(of: $0, ratio: ratio) }
+            await MainActor.run {
+                isWorking = false
+                if targets.count > 1 { sameForAll = false }
+                for (target, rect) in zip(targets, found) {
+                    if let rect { crops[target] = rect }
+                }
+                subjectMessage = SmartCrop.missingMessage(missing: found.filter { $0 == nil }.count, of: found.count)
+            }
+        }
     }
 
     private func apply() {
@@ -542,17 +563,49 @@ enum CropMath {
     }
 }
 
-/// Finds what an image is of with Vision's attention-based saliency, for a
-/// crop that keeps it.
+/// Finds what an image is of with Vision's saliency, for a crop that keeps it.
 enum SmartCrop {
-    /// Where people's eyes go first, in pixels from the top left; nil when Vision sees nothing.
+    /// Objects covering this share of the picture or more aren't a subject:
+    /// the crop around them would be the whole image.
+    static let wholePicture: CGFloat = 0.9
+    /// Attention spread over this share of the picture or more has no focus.
+    /// Vision's attention always finds something, even in a plain picture, but
+    /// there it covers most of the frame.
+    static let unfocusedAttention: CGFloat = 0.5
+
+    /// What the picture is of, in pixels from the top left: every object
+    /// Vision's objectness saliency finds, together; without any, where
+    /// people's eyes go first, if that's focused. Nil when neither is clear.
     static func subject(in image: CGImage) throws -> CGRect? {
-        let request = VNGenerateAttentionBasedSaliencyImageRequest()
-        try VNImageRequestHandler(cgImage: image).perform([request])
-        guard let boxes = request.results?.first?.salientObjects?.map(\.boundingBox), let first = boxes.first else { return nil }
-        let box = boxes.dropFirst().reduce(first) { $0.union($1) }
+        let objects = VNGenerateObjectnessBasedSaliencyImageRequest()
+        let attention = VNGenerateAttentionBasedSaliencyImageRequest()
+        try VNImageRequestHandler(cgImage: image).perform([objects, attention])
+        let box: CGRect
+        if let found = union(objects.results?.first?.salientObjects), area(found) < wholePicture {
+            box = found
+        } else if let found = union(attention.results?.first?.salientObjects), area(found) < unfocusedAttention {
+            box = found
+        } else {
+            return nil
+        }
         let width = CGFloat(image.width), height = CGFloat(image.height)
         return CGRect(x: box.minX * width, y: (1 - box.maxY) * height, width: box.width * width, height: box.height * height)
+    }
+
+    /// All of `objects`' boxes together, normalised with the origin at the bottom left.
+    private static func union(_ objects: [VNRectangleObservation]?) -> CGRect? {
+        guard let boxes = objects?.map(\.boundingBox), let first = boxes.first else { return nil }
+        return boxes.dropFirst().reduce(first) { $0.union($1) }
+    }
+
+    private static func area(_ box: CGRect) -> CGFloat {
+        box.width * box.height
+    }
+
+    /// The crop around `image`'s subject, or nil without a clear one.
+    static func crop(of image: CGImage, ratio: CGFloat?) -> CGRect? {
+        guard let subject = try? subject(in: image) else { return nil }
+        return crop(around: subject, ratio: ratio, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
     }
 
     /// The crop around `subject` with a tenth of breathing room, in `ratio`
@@ -570,5 +623,13 @@ enum SmartCrop {
         rect.origin.x = min(max(rect.minX, bounds.minX), bounds.maxX - rect.width)
         rect.origin.y = min(max(rect.minY, bounds.minY), bounds.maxY - rect.height)
         return CropMath.snapped(rect, in: bounds)
+    }
+
+    /// What to say when `missing` of `count` images had no clear subject.
+    static func missingMessage(missing: Int, of count: Int) -> String? {
+        if missing == 0 { return nil }
+        if count == 1 { return "No clear subject found, so the crop is unchanged." }
+        if missing == count { return "No clear subject in any image, so the crops are unchanged." }
+        return "No clear subject in \(missing) of \(count) images; their crops are unchanged."
     }
 }

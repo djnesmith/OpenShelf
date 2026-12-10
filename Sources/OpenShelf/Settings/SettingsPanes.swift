@@ -2,9 +2,17 @@ import Carbon.HIToolbox
 import ServiceManagement
 import SwiftUI
 
-/// Settings → General: opening at login, and the guided tour.
+/// Settings → General: opening at login, the menu bar icon, the guided tour,
+/// and what OpenShelf keeps on disk.
 struct GeneralSettingsPane: View {
     @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
+    @Bindable private var preferences = Preferences.shared
+    /// The Storage section's model; renders of the pane pass sample data.
+    private let storage: StorageModel
+
+    init(storage: StorageModel = .shared) {
+        self.storage = storage
+    }
 
     var body: some View {
         Form {
@@ -13,8 +21,9 @@ struct GeneralSettingsPane: View {
                     .onChange(of: opensAtLogin) { _, enabled in
                         setOpensAtLogin(enabled)
                     }
+                Toggle("Show in menu bar", isOn: $preferences.showsMenuBarIcon)
             } footer: {
-                Text("Menu bar icon out of sight, behind the notch or in the menu bar's overflow? Open OpenShelf again from Finder or Spotlight to come back here, or press the wheel shortcut twice with no files selected.")
+                Text("Menu bar icon hidden or out of sight, behind the notch or in the menu bar's overflow? Open OpenShelf again from Finder or Spotlight to come back here, or press the wheel shortcut twice with no files selected.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -30,6 +39,7 @@ struct GeneralSettingsPane: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            StorageSection(storage: storage)
         }
         .settingsPane()
     }
@@ -82,6 +92,8 @@ struct WheelsSettingsPane: View {
             TextWheelPreviewSection()
             TextWheelFavoritesSection()
             SnippetsFolderSection()
+
+            ConvertWheelFormatsSection(preferences: preferences)
         }
         .settingsPane()
     }
@@ -169,6 +181,56 @@ private struct SnippetsFolderSection: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         UserDefaults.standard.set(url.path, forKey: SnippetWheel.folderKey)
         folder = url
+    }
+}
+
+/// The formats each kind of file's Convert wheel offers, as checkboxes for
+/// one kind at a time. Unticking one hides its wedge (`HiddenWheelFormats`).
+private struct ConvertWheelFormatsSection: View {
+    @Bindable var preferences: Preferences
+    @State private var kind = FileKind.image
+
+    /// The most choices a kind has, in rows of `columns`: the grid keeps this
+    /// height for every kind, so the pane doesn't jump while choosing.
+    private static let columns = 4
+    private static let rows = ((HiddenWheelFormats.kinds.map { HiddenWheelFormats.choices(for: $0).count }.max() ?? 0) + columns - 1) / columns
+
+    var body: some View {
+        Section {
+            Picker("Formats for", selection: $kind) {
+                ForEach(HiddenWheelFormats.kinds, id: \.self) { kind in
+                    Text(kind.pluralTitle).tag(kind)
+                }
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: Self.columns), alignment: .leading, spacing: 8) {
+                ForEach(HiddenWheelFormats.choices(for: kind), id: \.self) { format in
+                    Toggle(format.title, isOn: shown(format))
+                        .toggleStyle(.checkbox)
+                        .disabled(!preferences.hiddenWheelFormats.isHidden(format, for: kind) && !preferences.hiddenWheelFormats.canHide(format, for: kind))
+                }
+            }
+            .frame(height: CGFloat(Self.rows) * 24 - 8, alignment: .top)
+            .accessibilityLabel("Formats on the Convert wheel for \(kind.pluralTitle.lowercased())")
+        } header: {
+            Text("Convert wheel")
+        } footer: {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Untick formats you never use to shorten the wheel. ZIP always stays, and Shortcuts and Watched Folders still offer every format.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Show All") { preferences.hiddenWheelFormats = HiddenWheelFormats() }
+                    .disabled(preferences.hiddenWheelFormats.count == 0)
+            }
+            .padding(.top, 4)
+        }
+    }
+
+    private func shown(_ format: OutputFormat) -> Binding<Bool> {
+        Binding(
+            get: { !preferences.hiddenWheelFormats.isHidden(format, for: kind) },
+            set: { preferences.hiddenWheelFormats.setHidden(!$0, format, for: kind) }
+        )
     }
 }
 
@@ -309,6 +371,64 @@ private struct WatchedFolderRow: View {
             }
             .disabled(!folder.isEnabled)
         }
+    }
+}
+
+/// Settings → About: the app's icon, name and version, where to find out
+/// more, and its license. The menu's About OpenShelf shows the same.
+struct AboutSettingsPane: View {
+    static let license = AboutPanel.source.appendingPathComponent("blob/main/LICENSE")
+
+    /// "Version 1.10.0", with the build when it differs; nil outside the app bundle.
+    private let version: String?
+
+    init(version: String? = Self.bundleVersion) {
+        self.version = version
+    }
+
+    static var bundleVersion: String? {
+        let info = Bundle.main.infoDictionary
+        guard let short = info?["CFBundleShortVersionString"] as? String, !short.isEmpty else { return nil }
+        let build = info?["CFBundleVersion"] as? String ?? ""
+        return build.isEmpty || build == short ? "Version \(short)" : "Version \(short) (\(build))"
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                VStack(spacing: 6) {
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable()
+                        .frame(width: 96, height: 96)
+                        .accessibilityHidden(true)
+                    Text("OpenShelf")
+                        .font(.title2.weight(.semibold))
+                    if let version {
+                        Text(version)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+            }
+            Section {
+                LabeledContent("Website") {
+                    Link("openshelf.space", destination: AboutPanel.website)
+                }
+                LabeledContent("Source code") {
+                    Link("GitHub", destination: AboutPanel.source)
+                }
+                LabeledContent("License") {
+                    Link("MIT License", destination: Self.license)
+                }
+            } footer: {
+                Text("OpenShelf is free and open source. Report a problem or suggest an idea on GitHub.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .settingsPane()
     }
 }
 

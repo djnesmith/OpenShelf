@@ -27,13 +27,17 @@ enum ImageConversion {
             try AnimatedPNG.write(gif: source, to: destination)
         case .jxl:
             try await writeJPEGXL(source: source, image: image, to: destination, tools: tools)
+        case .icns:
+            try await IconConversion.writeICNS(image.cgImage, to: destination)
+        case .ico:
+            try IconConversion.writeICO(image.cgImage, to: destination)
         default:
             guard let type = format.imageIOType else {
                 throw ConversionError.unsupported("image to \(format.title)")
             }
             // PNG, TIFF, BMP and GIF ignore the quality.
             let metadata = settings.keepsMetadata ? image.properties : nil
-            try EditableImage.write(image.cgImage, to: destination, type: type, quality: settings.quality(otherwise: 0.9), metadata: metadata)
+            try EditableImage.write(image.cgImage, to: destination, type: type, quality: settings.quality(for: format), metadata: metadata)
         }
         return destination
     }

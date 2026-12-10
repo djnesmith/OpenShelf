@@ -10,7 +10,8 @@ enum PDFConversion {
     ///   - original: Where results are saved and what they're named after, when
     ///     `source` is an intermediate PDF (e.g. made from slides).
     ///   - pageLabel: How numbered image files are labelled ("Page 2", "Slide 2").
-    ///   - imageQuality: JPEG quality for page images; nil for the usual 0.92.
+    ///   - imageQuality: JPEG quality for page images; nil for the usual
+    ///     (`OutputSettings.Image.usualPageQuality`).
     ///   - progress: Reported 0...1 across the pages as they're read or rendered.
     static func convert(
         _ source: URL,
@@ -73,7 +74,7 @@ enum PDFConversion {
                     guard let page = document.page(at: index), let image = renderPage(page, dpi: renderDPI) else { return nil }
                     let suffix = document.pageCount == 1 ? nil : "\(pageLabel) \(index + 1)"
                     let destination = OutputNaming.destination(for: original, suffix: suffix, pathExtension: format.rawValue)
-                    try EditableImage.write(image, to: destination, type: type, quality: imageQuality ?? 0.92)
+                    try EditableImage.write(image, to: destination, type: type, quality: imageQuality ?? OutputSettings.Image.usualPageQuality)
                     return destination
                 }
             }
@@ -150,7 +151,8 @@ enum PDFConversion {
         return pages
     }
 
-    private static func displaySize(of page: PDFPage) -> CGSize {
+    /// The page's size in points as it's shown, turned with its rotation.
+    static func displaySize(of page: PDFPage) -> CGSize {
         let bounds = page.bounds(for: .mediaBox)
         return page.rotation % 180 == 0 ? bounds.size : CGSize(width: bounds.height, height: bounds.width)
     }
@@ -162,9 +164,30 @@ enum PDFConversion {
         return CGImageDestinationFinalize(destination) ? data as Data : nil
     }
 
+    /// The most pixels one rendered page may have: about 600 MB in memory.
+    /// A Letter or A4 page at 600 dpi is about 35 million; A1 and larger
+    /// pages at 600 dpi are drawn smaller to stay within it.
+    static let maxPagePixels = 150_000_000.0
+
+    /// The size in pixels of a page `size` points big, drawn at `dpi` (a
+    /// point is 1/72 inch), in whole pixels and within `maxPagePixels`.
+    static func pixelSize(of size: CGSize, dpi: Double) -> CGSize {
+        guard size.width > 0, size.height > 0, dpi > 0 else { return .zero }
+        var width = size.width * dpi / 72
+        var height = size.height * dpi / 72
+        if width * height > maxPagePixels {
+            let shrink = (maxPagePixels / (width * height)).squareRoot()
+            width = (width * shrink).rounded(.down)
+            height = (height * shrink).rounded(.down)
+        }
+        return CGSize(width: max(1, width.rounded()), height: max(1, height.rounded()))
+    }
+
+    /// `page` drawn at `dpi` (see `pixelSize`). One page at a time: callers
+    /// write each image before drawing the next.
     static func renderPage(_ page: PDFPage, dpi: Double) -> CGImage? {
-        let size = displaySize(of: page)
-        let pixels = CGSize(width: size.width * dpi / 72, height: size.height * dpi / 72)
+        let pixels = pixelSize(of: displaySize(of: page), dpi: dpi)
+        guard pixels.width > 0, pixels.height > 0 else { return nil }
         var rect = CGRect(origin: .zero, size: pixels)
         return page.thumbnail(of: pixels, for: .mediaBox).cgImage(forProposedRect: &rect, context: nil, hints: nil)
     }

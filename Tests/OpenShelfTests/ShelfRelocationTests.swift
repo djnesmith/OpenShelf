@@ -26,7 +26,7 @@ struct ShelfRelocationTests {
         // The fork's Move asks about a name clash; Cancel leaves the file where it is.
         let result = FileActions.transfer([moved, blocked], into: target, operation: .move) { _, _, _ in .init(choice: .skip) }
         #expect(result.moves == [moved.standardizedFileURL: target.appendingPathComponent("Move.txt").standardizedFileURL])
-        #expect(result.skipped == 1)
+        #expect(result.failures.isEmpty && result.skipped == 1)
         shelf.relocate(result.moves)
         second.relocate(result.moves)
         #expect(shelf.items.allSatisfy { $0.exists })

@@ -4,24 +4,29 @@ import Foundation
 /// text. With ffmpeg, also Advanced SubStation Alpha (ASS), SubStation Alpha
 /// (SSA) and TTML, in and out.
 enum SubtitleConversion {
-    /// What only ffmpeg reads or writes.
+    /// What only ffmpeg writes.
     static let ffmpegFormats: [OutputFormat] = [.ass, .ssa, .ttml]
+    /// What only ffmpeg reads.
     static let ffmpegExtensions: Set<String> = ["ass", "ssa"]
 
+    /// The Convert wheel's subtitle formats for `url`, before its own is
+    /// taken out. Without ffmpeg, SRT and WebVTT convert as before and ASS
+    /// and SSA have nothing.
     static func formats(for url: URL, tools: ExternalTools) -> [OutputFormat] {
         let extras = tools.ffmpeg != nil ? ffmpegFormats : []
-        if ffmpegExtensions.contains(url.pathExtension.lowercased()) {
+        if ffmpegExtensions.contains(url.resolvingSymlinksInPath().pathExtension.lowercased()) {
             return tools.ffmpeg != nil ? [.srt, .vtt, .txt] + extras : []
         }
         return [.txt, .srt, .vtt] + extras
     }
 
+    /// Converts with the built-in parser where it can, else with ffmpeg.
     static func convert(_ source: URL, to format: OutputFormat, tools: ExternalTools) async throws -> URL {
-        let fromFFmpegFormat = ffmpegExtensions.contains(source.pathExtension.lowercased())
+        let fromFFmpegFormat = ffmpegExtensions.contains(source.resolvingSymlinksInPath().pathExtension.lowercased())
         guard fromFFmpegFormat || ffmpegFormats.contains(format) else { return try convert(source, to: format) }
         guard let ffmpeg = tools.ffmpeg else { throw MissingToolError(name: "ffmpeg") }
         guard format != .txt else {
-            // Through SRT, which this file reads.
+            // Through SRT, which the built-in parser reads.
             let srt = FileManager.default.temporaryDirectory.appendingPathComponent("openshelf-\(UUID().uuidString).srt")
             defer { try? FileManager.default.removeItem(at: srt) }
             try await FFmpegJob.run(ffmpeg, ffmpegArguments(source, to: .srt), output: srt, duration: 0) { _ in }
@@ -36,6 +41,7 @@ enum SubtitleConversion {
         return destination
     }
 
+    /// ffmpeg's arguments for the first subtitle stream of `source` as `format`.
     static func ffmpegArguments(_ source: URL, to format: OutputFormat) -> [String] {
         let codec = switch format {
         case .vtt: "webvtt"

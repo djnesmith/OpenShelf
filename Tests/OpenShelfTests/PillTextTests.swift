@@ -61,8 +61,10 @@ struct PillTextTests {
     /// start of the query, and the tool's name stays whole.
     @Test func theSearchBarNeverOutgrowsThePanelAndKeepsTheToolName() {
         let longQuery = String(repeating: "w", count: 80)
-        let candidates = WedgeLabelTests.textContexts.flatMap { TextWheel.searchCandidates(for: $0) }
-        for candidate in candidates {
+        let text = WedgeLabelTests.textContexts.flatMap { TextWheel.searchCandidates(for: $0) }
+        // Every file wedge as search finds it, under each wheel's name (upstream's case).
+        let files = WedgeLabelTests.fileItems.flatMap { item in WheelKind.allCases.map { WheelSearchCandidate(item: item, path: [$0.shortTitle]) } }
+        for candidate in text + files {
             for query in [longQuery, String(repeating: "w", count: 30), candidate.item.title] {
                 let fitted = PillText.search(query: query, result: candidate.label)
                 let result = try! #require(fitted.result)

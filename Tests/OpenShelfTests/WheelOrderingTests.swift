@@ -18,8 +18,8 @@ struct WheelOrderingTests {
         names.map { URL(fileURLWithPath: "/tmp/\($0)") }
     }
 
-    private func tools(_ urls: [URL]) -> [FileTool] {
-        WheelOrdering.tools(FileTool.available(for: urls, tools: ExternalTools()))
+    private func tools(_ urls: [URL], _ tools: ExternalTools? = nil) -> [FileTool] {
+        WheelOrdering.tools(FileTool.available(for: urls, tools: tools ?? noTools), for: urls)
     }
 
     private func formats(_ urls: [URL], _ tools: ExternalTools) -> [OutputFormat] {
@@ -55,6 +55,11 @@ struct WheelOrderingTests {
         #expect(tools(urls("a.mov")) == [.trim, .compressVideo, .cropVideo, .rotateVideo, .splitMedia, .speed, .mute, .stillFrame, .grayscale, .transcribe])
     }
 
+    @Test func fitSizeFollowsCompressWithFFmpeg() {
+        let ffmpeg = ExternalTools(ffmpeg: URL(fileURLWithPath: "/usr/bin/true"), cwebp: nil, ffprobe: URL(fileURLWithPath: "/usr/bin/true"))
+        #expect(firstPage(tools(urls("a.mov"), ffmpeg)) == [.trim, .compressVideo, .fitSize, .cropVideo, .rotateVideo, .splitMedia])
+    }
+
     @Test func toolWheelsThatFitOnOnePageKeepTheirOrder() {
         #expect(tools(urls("a.pdf")) == [.organizePages, .splitPDF, .pdfImages, .compressPDF, .pdfMetadata, .ocr])
         #expect(tools(urls("a.pdf", "b.pdf")) == [.combinePDF, .organizePages, .splitPDF, .compressPDF, .pdfMetadata, .ocr])
@@ -74,12 +79,12 @@ struct WheelOrderingTests {
     // MARK: Convert
 
     @Test func imageFormatsLeaveOutTheSourceFormat() {
-        #expect(formats(urls("a.png"), allTools) == [.jpg, .heic, .webp, .pdf, .avif, .tiff, .bmp, .docx, .zip])
-        #expect(formats(urls("a.heic"), allTools) == [.png, .jpg, .webp, .pdf, .avif, .tiff, .bmp, .docx, .zip])
+        #expect(formats(urls("a.png"), allTools) == [.jpg, .heic, .webp, .pdf, .avif, .tiff, .bmp, .docx, .icns, .ico, .zip])
+        #expect(formats(urls("a.heic"), allTools) == [.png, .jpg, .webp, .pdf, .avif, .tiff, .bmp, .docx, .icns, .ico, .zip])
     }
 
     @Test func imageFormatsWithoutAWebPEncoder() {
-        #expect(formats(urls("a.gif"), noTools) == [.png, .jpg, .heic, .pdf, .avif, .tiff, .bmp, .docx, .apng, .zip])
+        #expect(formats(urls("a.gif"), noTools) == [.png, .jpg, .heic, .pdf, .avif, .tiff, .bmp, .docx, .apng, .icns, .ico, .zip])
     }
 
     @Test func pdfFormats() {

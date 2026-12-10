@@ -1,11 +1,11 @@
 @preconcurrency import AVFoundation
 import Foundation
 
-/// Edits (Reverse, Trim, Speed, Mono, Loudness, Volume…) save in the format
-/// they were given: an MP3 stays an MP3, at about its own bitrate. Only when
-/// that format can't be written does the edit fall back to M4A, and the saved
-/// toast says why. Convert, Export, Compress and Fit Size choose a format on
-/// purpose and don't use this.
+/// Edits (Reverse, Trim, Split, Speed, Mono, Loudness, Volume…) save in the
+/// format they were given: an MP3 stays an MP3, at about its own bitrate. Only
+/// when that format can't be written does the edit fall back to M4A, and the
+/// saved toast says why. Convert, Export, Compress and Fit Size choose a format
+/// on purpose and don't use this.
 enum KeepFormat {
     /// How one sound track is written.
     struct Audio: Equatable, Sendable {
@@ -64,6 +64,12 @@ enum KeepFormat {
         return Audio(pathExtension: "m4a", encoder: "aac", bitRate: lossyRate, sampleRate: sampleRate)
     }
 
+    /// Whether sound in `codec` (as ffprobe names it) loses quality each time
+    /// it's encoded, so a cut is better copied than re-encoded.
+    static func isLossy(_ codec: String) -> Bool {
+        ["mp3", "aac", "vorbis", "opus", "wmav1", "wmav2", "ac3", "eac3"].contains(codec)
+    }
+
     /// MP3 at the source's bitrate, or at matching VBR quality when its
     /// average isn't one of MP3's constant rates.
     private static func mp3(track: ProbedMedia.Audio?, encoders: Set<String>, sampleRate: Int?) -> Audio? {
@@ -84,6 +90,9 @@ enum KeepFormat {
         }
         return Audio(pathExtension: "mp3", encoder: "libmp3lame", quality: quality, sampleRate: sampleRate)
     }
+
+    /// Extensions that name the same format, so a change between them isn't one.
+    static let sameFormat: Set<[String]> = [["m4b", "m4a"], ["wave", "wav"]]
 
     // MARK: Video
 
@@ -157,19 +166,20 @@ enum KeepFormat {
     }
 
     /// The toast detail for an edit of `source` saved as `output`, when the
-    /// format had to change; nil when it was kept.
+    /// format had to change; nil when it was kept. Short enough for the
+    /// toast's one line.
     static func note(source: URL, output: URL, tools: ExternalTools = .current) -> String? {
         let from = source.pathExtension.lowercased(), to = output.pathExtension.lowercased()
-        guard from != to, !(from == "m4b" && to == "m4a") else {
+        guard from != to, !sameFormat.contains([from, to]) else {
             return videoCodecNote(source: source, output: output, tools: tools)
         }
         return tools.ffmpeg == nil
-            ? "Saved as \(to.uppercased()): keeping \(from.uppercased()) needs ffmpeg."
-            : "Saved as \(to.uppercased()): OpenShelf can’t write \(from.uppercased()) here."
+            ? "Saved as \(to.uppercased()): \(from.uppercased()) needs ffmpeg"
+            : "Saved as \(to.uppercased()): can’t write \(from.uppercased())"
     }
 
-    /// When the container was kept but the picture's codec changed: "Video
-    /// saved as H.264: this edit can't write VP9 here." Needs ffprobe to tell.
+    /// When the container was kept but the picture's codec changed: "Saved as
+    /// H.264: can't write VP9". Needs ffprobe to tell.
     private static func videoCodecNote(source: URL, output: URL, tools: ExternalTools) -> String? {
         guard let ffprobe = tools.ffprobe else { return nil }
         func codec(_ url: URL) -> String? {
@@ -177,7 +187,7 @@ enum KeepFormat {
                 .trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
         }
         guard let before = codec(source), let after = codec(output), before != after else { return nil }
-        return "Video saved as \(title(ofVideoCodec: after)): this edit can’t write \(title(ofVideoCodec: before)) here."
+        return "Saved as \(title(ofVideoCodec: after)): can’t write \(title(ofVideoCodec: before))"
     }
 
     static func title(ofVideoCodec codec: String) -> String {

@@ -177,14 +177,14 @@ struct FormatCatalogTests {
         return tools
     }
 
-    /// The wheel's cut never drops a format silently; only ADOC and TYP give way.
+    /// The wheel's cut never drops a format silently; only ADOC, TYP, ICO and ICNS give way.
     @Test func wheelsStayWithinTwelveWedges() {
         for name in ["a.jpg", "a.gif", "a.pdf", "a.docx", "a.txt", "a.rtf", "a.odt", "a.md", "a.html", "a.epub", "a.tex", "a.mkv", "a.mov", "a.ogg", "a.aiff",
                      "a.csv", "a.xlsx", "a.xls", "a.json", "a.parquet", "a.pptx", "a.pages", "a.numbers", "a.key"] {
             let wheel = ConversionCatalog.formats(for: url(name), tools: everything)
             let full = ConversionCatalog.formats(for: url(name), tools: everything, fitsTheWheel: false)
             #expect(wheel.count <= ConversionCatalog.maxWedges, "\(name)")
-            #expect(Set(full).subtracting(wheel).isSubset(of: [.adoc, .typ]), "\(name) loses \(Set(full).subtracting(wheel))")
+            #expect(Set(full).subtracting(wheel).isSubset(of: [.adoc, .typ, .ico, .icns]), "\(name) loses \(Set(full).subtracting(wheel))")
         }
     }
 

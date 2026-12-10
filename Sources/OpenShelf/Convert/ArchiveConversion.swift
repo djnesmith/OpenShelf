@@ -1,6 +1,6 @@
 import Foundation
 
-/// ZIP and tar creation and archive extraction with the tools that ship with macOS.
+/// ZIP, tar and 7-Zip creation, and archive extraction, with the tools that ship with macOS.
 enum ArchiveConversion {
     private static let ditto = URL(fileURLWithPath: "/usr/bin/ditto")
     private static let zipTool = URL(fileURLWithPath: "/usr/bin/zip")
@@ -134,6 +134,11 @@ enum ArchiveConversion {
         return destination
     }
 
+    /// Packs `sources` as `format`, one of `ConversionCatalog.archiveFormats`.
+    static func pack(_ sources: [URL], as format: OutputFormat) async throws -> URL {
+        format == .zip ? try await zip(sources) : try await archive(sources, as: format)
+    }
+
     // MARK: Extracting
 
     /// Extracts next to the archive. An archive holding a single folder gives
@@ -144,7 +149,9 @@ enum ArchiveConversion {
         if baseName.lowercased().hasSuffix(".tar") {
             baseName = String(baseName.dropLast(4))
         }
-        let directory = source.deletingLastPathComponent()
+        // Unpacked beside the archive, unless that's somewhere OpenShelf
+        // mustn't write (see `SaveLocation`).
+        let directory = SaveLocation.folder(forResultsIn: source.deletingLastPathComponent())
 
         // A lone .gz (not a tarball) is a single compressed file, not an archive.
         if name.hasSuffix(".gz") && !name.hasSuffix(".tar.gz") {

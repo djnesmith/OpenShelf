@@ -35,6 +35,16 @@ struct FileToolTests {
         #expect(FileTool.available(for: urls("a.mp3"), tools: ExternalTools()) == [.trim, .speed, .splitMedia, .compressAudio, .export, .transcribe])
     }
 
+    @Test func ffmpegToolsNeedFFmpeg() {
+        #expect(FileTool.available(for: urls("a.mov"), tools: ffmpeg).contains(.fitSize))
+        #expect(FileTool.available(for: urls("a.mp3", "b.m4a"), tools: ffmpeg) == [
+            .mergeMedia, .trim, .speed, .splitMedia, .compressAudio, .export, .transcribe,
+            .reverse, .audioTags, .mediaMetadata, .mono, .normalize, .volume, .fitSize,
+        ])
+        #expect(!FileTool.available(for: urls("a.mov"), tools: ExternalTools()).contains(.fitSize))
+        #expect(!FileTool.available(for: urls("a.jpg"), tools: ffmpeg).contains(.fitSize))
+    }
+
     @Test func severalMediaFilesCanBeMerged() {
         #expect(FileTool.available(for: urls("a.mov", "b.mp4"), tools: ExternalTools()).first == .mergeMedia)
         #expect(FileTool.available(for: urls("a.mp3", "b.m4a"), tools: ExternalTools()) == [.mergeMedia, .trim, .speed, .splitMedia, .compressAudio, .export, .transcribe])
@@ -72,6 +82,7 @@ struct FileToolTests {
             #expect(FileTool.available(for: urls(name), tools: ffmpeg).isEmpty, "\(name)")
         }
         #expect(FileTool.available(for: urls("a.mp4", "b.mkv"), tools: ExternalTools()).isEmpty)
+        #expect(FileTool.available(for: urls("a.mp4", "b.wmv"), tools: ffmpeg).isEmpty)
         #expect(!FileTool.available(for: urls("a.ogg"), tools: ExternalTools()).isEmpty)
         #expect(!FileTool.needsConversionForTools(urls("a.mp4")))
         #expect(!FileTool.needsConversionForTools(urls("a.jpg")))

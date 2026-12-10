@@ -15,10 +15,14 @@ enum FileTool: CaseIterable, Hashable {
     /// Fill marked areas and remove all metadata, with a report (ROADMAP E6).
     case cleanImage
     case readQR
+    case ocr
+    /// GIFs only: how many times they play.
+    case gifLoop
     // PDFs (and images, for Combine).
     case combinePDF
     case organizePages
     case splitPDF
+    case pdfImages
     case compressPDF
     case pdfMetadata
     case makeFillable
@@ -33,22 +37,23 @@ enum FileTool: CaseIterable, Hashable {
     case splitMedia
     case rotateVideo
     case stillFrame
-    case reverse
+    case fitSize
+    /// A copy of a video or audio file without its metadata (ffmpeg).
     case mediaMetadata
-    /// Edit an audio file's tags (ROADMAP F5).
-    case audioTags
+    /// Louder or quieter (ffmpeg).
+    case volume
+    /// An audio file mixed down to one channel (ffmpeg).
     case mono
+    /// Edit an audio file's tags and cover art (ffmpeg; ROADMAP F5).
+    case audioTags
+    case reverse
+    /// Even out loudness to -16 LUFS (ffmpeg).
     case normalize
     case grayscale
-    case volume
-    case ocr
     case transcribe
-    case fitSize
     case compressAudio
     case bpm
-    case pdfImages
     case frameRate
-    case gifLoop
     case icon
     case export
     case sqliteTables
@@ -68,9 +73,11 @@ enum FileTool: CaseIterable, Hashable {
         case .redact: "Redact"
         case .cleanImage: "Clean"
         case .readQR: "Read QR"
+        case .gifLoop: "Loop"
         case .combinePDF: "Combine"
         case .organizePages: "Pages"
         case .splitPDF: "Split"
+        case .pdfImages: "Images"
         case .compressPDF: "Compress"
         case .pdfMetadata: "Metadata"
         case .makeFillable: "Make Fillable"
@@ -84,21 +91,19 @@ enum FileTool: CaseIterable, Hashable {
         case .splitMedia: "Split"
         case .rotateVideo: "Rotate"
         case .stillFrame: "Still"
-        case .reverse: "Reverse"
+        case .fitSize: "Fit Size"
         case .mediaMetadata: "Metadata"
-        case .audioTags: "Tags"
+        case .volume: "Volume"
         case .mono: "Mono"
+        case .audioTags: "Tags"
+        case .reverse: "Reverse"
         case .normalize: "Loudness"
         case .grayscale: "Grayscale"
-        case .volume: "Volume"
         case .ocr: "OCR"
         case .transcribe: "Transcribe"
-        case .fitSize: "Fit Size"
         case .compressAudio: "Compress"
         case .bpm: "BPM"
-        case .pdfImages: "Images"
         case .frameRate: "Frame Rate"
-        case .gifLoop: "Loop"
         case .icon: "Icon"
         case .export: "Export"
         case .sqliteTables: "Tables"
@@ -110,7 +115,6 @@ enum FileTool: CaseIterable, Hashable {
         switch self {
         case .compress, .compressPDF, .compressVideo, .compressAudio: "arrow.down.right.and.arrow.up.left"
         case .metadata, .pdfMetadata, .mediaMetadata: "tag"
-        case .audioTags: "music.note.list"
         case .edit: "slider.horizontal.3"
         case .annotate: "pencil.tip.crop.circle"
         case .addBackground: "photo.on.rectangle"
@@ -120,9 +124,11 @@ enum FileTool: CaseIterable, Hashable {
         case .redact: "eye.slash"
         case .cleanImage: "wand.and.stars"
         case .readQR: "qrcode.viewfinder"
+        case .gifLoop: "repeat"
         case .combinePDF: "doc.on.doc"
         case .organizePages: "square.grid.2x2"
         case .splitPDF: "scissors"
+        case .pdfImages: "photo.on.rectangle.angled"
         case .makeFillable: "rectangle.and.pencil.and.ellipsis"
         case .checkSafety: "checkmark.shield"
         case .trim: "timeline.selection"
@@ -132,21 +138,20 @@ enum FileTool: CaseIterable, Hashable {
         case .splitMedia: "scissors"
         case .rotateVideo: "rotate.right"
         case .stillFrame: "photo"
-        case .reverse: "backward"
+        case .fitSize: "externaldrive.badge.checkmark"
+        case .volume: "speaker.wave.3"
         case .mono: "speaker.wave.1"
+        case .audioTags: "music.note.list"
+        case .reverse: "backward"
         case .normalize: "waveform"
         case .grayscale: "circle.lefthalf.filled"
-        case .volume: "speaker.wave.3"
         case .ocr: "text.viewfinder"
-        case .pdfImages: "photo.on.rectangle.angled"
         case .frameRate: "film.stack"
-        case .gifLoop: "repeat"
         case .icon: "app.dashed"
         case .export: "square.and.arrow.up.on.square"
         case .sqliteTables: "tablecells"
         case .prettyPrint: "text.alignleft"
         case .transcribe: "captions.bubble"
-        case .fitSize: "externaldrive.badge.checkmark"
         case .bpm: "metronome"
         }
     }
@@ -197,14 +202,16 @@ enum FileTool: CaseIterable, Hashable {
     }
 
     /// Tools that apply to every file in `urls`; `WheelOrdering` orders long lists for the wheel.
+    /// - Parameter tools: What's installed. The ffmpeg tools need ffmpeg;
+    ///   BPM, Check Safety and Make Fillable need aubio, qpdf and commonforms.
     static func available(for urls: [URL], tools: ExternalTools = .current) -> [FileTool] {
         guard !urls.isEmpty else { return [] }
         let kinds = Set(urls.map { FileKind(url: $0) })
         let combine: [FileTool] = urls.count > 1 && kinds.isSubset(of: [.image, .pdf]) ? [.combinePDF] : []
 
         if kinds == [.image] {
-            let gifs: [FileTool] = urls.allSatisfy { $0.pathExtension.lowercased() == "gif" } ? [.gifLoop] : []
-            return [.compress, .metadata, .edit, .annotate, .addBackground, .crop, .resize, .removeBackground, .redact, .cleanImage, .readQR, .ocr, .icon] + gifs + combine
+            let gifs: [FileTool] = GIFLoop.areGIFs(urls) ? [.gifLoop] : []
+            return [.compress, .metadata, .edit, .annotate, .addBackground, .crop, .resize, .removeBackground, .redact, .cleanImage, .readQR, .ocr, .icon] + combine + gifs
         }
         if urls.allSatisfy({ PrettyPrint.formatter(for: $0, tools: tools) != nil }) {
             return [.prettyPrint]
@@ -213,7 +220,8 @@ enum FileTool: CaseIterable, Hashable {
             return [.sqliteTables]
         }
         if kinds == [.pdf] {
-            // PDF Images and Make Fillable work on one file; the other page tools take several.
+            // PDF Images and Make Fillable are offered for one file, so several PDFs'
+            // tools still fit one page; the other page tools take several.
             let images: [FileTool] = urls.count == 1 ? [.pdfImages] : []
             let fillable: [FileTool] = urls.count == 1 && tools.commonforms != nil ? [.makeFillable] : []
             let safety: [FileTool] = tools.qpdf != nil ? [.checkSafety] : []

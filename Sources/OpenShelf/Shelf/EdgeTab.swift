@@ -27,6 +27,9 @@ final class EdgeTab {
         model.isPresented = true
     }
 
+    /// Whether the tab is on screen.
+    var isVisible: Bool { model.isPresented }
+
     func update(count: Int) {
         model.count = count
     }
@@ -69,7 +72,7 @@ private final class EdgeTabTriggerView: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        registerForDraggedTypes([.fileURL])
+        registerForDraggedTypes([.fileURL] + PromisedFiles.promiseTypes)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
         setAccessibilityElement(true)
         setAccessibilityRole(.button)

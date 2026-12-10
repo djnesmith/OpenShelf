@@ -57,6 +57,16 @@ struct MoreMediaToolTests {
         #expect(MediaTools.stillFrameSuffix(-1) == "Frame 0s")
     }
 
+    @Test func stillFrameTimeStaysInsideTheVideo() {
+        #expect(MediaTools.stillFrameTime(1.5, duration: 3) == 1.5)
+        #expect(MediaTools.stillFrameTime(-2, duration: 3) == 0)
+        // No frame starts at the very end, so the last one is taken.
+        #expect(abs(MediaTools.stillFrameTime(10, duration: 3) - 2.9) < 0.0001)
+        // No time chosen: a second in, or halfway through a short clip.
+        #expect(MediaTools.stillFrameTime(nil, duration: 3) == 1)
+        #expect(MediaTools.stillFrameTime(nil, duration: 1) == 0.5)
+    }
+
     @Test(.enabled(if: hasFFmpeg)) func stillFrameSavesAFullSizeImage() async throws {
         let folder = try workspace()
         let clip = folder.appendingPathComponent("clip.mp4")
@@ -68,6 +78,23 @@ struct MoreMediaToolTests {
 
         let jpeg = try await MediaTools.stillFrame(clip, at: 1.5, as: .jpeg, tools: tools)
         #expect(jpeg.lastPathComponent == "clip Frame 1.5s.jpeg")
+
+        // A time past the end, as Same for All can give a shorter video, takes the last frame.
+        let last = try await MediaTools.stillFrame(clip, at: 30, as: .png, tools: tools)
+        #expect(last.lastPathComponent.hasPrefix("clip Frame 2.9"))
+        #expect(CGImageSourceCreateWithURL(last as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }?.width == 320)
+
+        // A stream AVFoundation can't open is read by ffmpeg instead.
+        let stream = folder.appendingPathComponent("stream.mp4")
+        try Self.run(Self.ffmpeg, ["-i", clip.path, "-c", "copy", "-f", "mpegts", stream.path])
+        let fromStream = try await MediaTools.stillFrame(stream, at: 1, as: .png, tools: tools)
+        #expect(fromStream.lastPathComponent == "stream Frame 1s.png")
+        #expect(CGImageSourceCreateWithURL(fromStream as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }?.height == 240)
+
+        // Sound has no frame to save.
+        await #expect(throws: MediaToolError.self) {
+            try await MediaTools.stillFrame(folder.appendingPathComponent("tone.m4a"), at: 1, tools: tools)
+        }
     }
 
     // MARK: Reverse
@@ -191,7 +218,7 @@ struct MoreMediaToolTests {
             video: ProbedMedia.Video(width: 320, height: 240, codec: "h264"),
             audio: [ProbedMedia.Audio(codec: "aac", channels: 2, sampleRate: 44_100)]
         )
-        let arguments = FFmpegEdits.normalizeLoudness(probed) { index, track in FFmpegEdits.filteredAudio("mp4", track: track, index: index) }
+        let arguments = FFmpegEdits.filterSound(probed, filter: FFmpegEdits.loudnessFilter) { index, track in FFmpegEdits.filteredAudio("mp4", track: track, index: index) }
         #expect(arguments.contains("[0:a:0]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100[a0]"))
         #expect(arguments.starts(with: ["-filter_complex"]) && arguments.contains("copy"))
     }
@@ -278,12 +305,12 @@ struct MoreMediaToolTests {
             video: ProbedMedia.Video(width: 320, height: 240, codec: "h264"),
             audio: [ProbedMedia.Audio(codec: "pcm_s16le", channels: 2)]
         )
-        let arguments = FFmpegEdits.volume(probed, decibels: 6) { index, _ in ["-c:a:\(index)", "pcm_s16le"] }
+        let arguments = FFmpegEdits.filterSound(probed, filter: { _ in FFmpegEdits.volumeFilter(6) }) { index, _ in ["-c:a:\(index)", "pcm_s16le"] }
         #expect(arguments == [
             "-filter_complex", "[0:a:0]volume=6dB,alimiter=limit=0.891:level=false[a0]",
-            "-map", "0:V:0", "-c:v", "copy", "-map", "[a0]", "-c:a:0", "pcm_s16le",
+            "-map", "0:V", "-c:v", "copy", "-map", "[a0]", "-c:a:0", "pcm_s16le",
         ])
-        #expect(FFmpegEdits.volume(probed, decibels: -20) { _, _ in [] }[1].hasPrefix("[0:a:0]volume=-20dB,"))
+        #expect(FFmpegEdits.filterSound(probed, filter: { _ in FFmpegEdits.volumeFilter(-20) }) { _, _ in [] }[1].hasPrefix("[0:a:0]volume=-20dB,"))
     }
 
     @Test(.enabled(if: hasFFmpeg)) func changesVolumeWithoutClipping() async throws {
@@ -322,9 +349,36 @@ struct MoreMediaToolTests {
         #expect(video.audioBitRate == 128_000 && video.videoBitRate == 3_038_666 && video.maximumHeight == 1080)
         let audio = try FitSizePlan.make(bytes: 10_000_000, duration: 600, hasVideo: false)
         #expect(audio.videoBitRate == nil && audio.audioBitRate == 126_666)
-        #expect(throws: MediaToolError.self) { try FitSizePlan.make(bytes: 1_000_000, duration: 3600, hasVideo: true) }
         let tiny = try FitSizePlan.make(bytes: 2_000_000, duration: 60, hasVideo: true)
         #expect(tiny.maximumHeight == 360 && tiny.audioBitRate == 64_000)
+        // A silent video gives all its bits to the picture.
+        let silent = try FitSizePlan.make(bytes: 25_000_000, duration: 60, hasVideo: true, hasAudio: false)
+        #expect(silent.audioBitRate == 0 && silent.videoBitRate == 3_166_666)
+        // A second try aims lower.
+        let lower = try FitSizePlan.make(bytes: 25_000_000, duration: 60, hasVideo: true, scale: 0.9)
+        #expect(lower.videoBitRate! < video.videoBitRate!)
+    }
+
+    @Test func tooLongToFitSaysTheSmallestSizeThatWorks() throws {
+        // An hour needs 164 kbit/s at least: about 78 MB with headroom.
+        #expect {
+            try FitSizePlan.make(bytes: 1_000_000, duration: 3600, hasVideo: true)
+        } throws: { error in
+            let message = error.localizedDescription
+            return message.hasPrefix("Too long to fit in 1 MB.") && message.hasSuffix("It needs at least 77.7 MB.")
+        }
+        // Sound alone needs far less.
+        #expect(throws: Never.self) { try FitSizePlan.make(bytes: 20_000_000, duration: 3600, hasVideo: false) }
+    }
+
+    @Test func filesAlreadyUnderTheSizeAreLeftAlone() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("openshelf-fit-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let small = folder.appendingPathComponent("small.mp4")
+        try Data(count: 1_000).write(to: small)
+        #expect(MediaTools.isAlreadyUnder(small, bytes: 1_000))
+        #expect(!MediaTools.isAlreadyUnder(small, bytes: 999))
     }
 
     @Test(.enabled(if: hasFFmpeg)) func fitsUnderTheSize() async throws {
@@ -334,17 +388,35 @@ struct MoreMediaToolTests {
         try Self.run(Self.ffmpeg, ["-f", "lavfi", "-i", "testsrc2=duration=10:size=1280x720:rate=30", "-f", "lavfi", "-i", "sine=duration=10",
             "-c:v", "libx264", "-preset", "ultrafast", "-b:v", "8M", "-pix_fmt", "yuv420p", "-c:a", "aac", big.path])
         let target: Int64 = 1_000_000
-        let output = try await MediaTools.fitSize(big, bytes: target, tools: tools) { _ in }
+        let progress = ProgressLog()
+        let scratch = folder.appendingPathComponent("scratch", isDirectory: true)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        let output = try await MediaTools.fitSize(big, bytes: target, tools: tools, scratch: scratch) { progress.add($0) }
         #expect(output.lastPathComponent == "big 1MB.mp4")
         let size = try #require(try output.resourceValues(forKeys: [.fileSizeKey]).fileSize)
         #expect(size <= target && size > target / 2)
-        #expect(try await probe(output).video?.height == 480)
+        let probed = try await probe(output)
+        #expect(probed.video?.height == 480 && probed.video?.codec == "h264")
+        #expect(probed.audio.first?.codec == "aac")
+        #expect(abs(probed.duration - 10) < 0.5)
+        #expect(progress.last == 1)
         // No two-pass logs left behind.
-        let logs = try FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path).filter { $0.hasPrefix("openshelf-2pass-") }
-        #expect(logs.isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: scratch.path).isEmpty)
 
+        // Sound becomes AAC in M4A, under the size.
+        let wav = folder.appendingPathComponent("long.wav")
+        try Self.run(Self.ffmpeg, ["-f", "lavfi", "-i", "sine=frequency=440:duration=20:sample_rate=48000", "-ac", "2", wav.path])
+        let fitted = try await MediaTools.fitSize(wav, bytes: 200_000, tools: tools) { _ in }
+        #expect(fitted.lastPathComponent == "long 200KB.m4a")
+        #expect(try #require(try fitted.resourceValues(forKeys: [.fileSizeKey]).fileSize) <= 200_000)
+        #expect(try await probe(fitted).audio.first?.codec == "aac")
+
+        // Already under: nothing saved.
         let tone = folder.appendingPathComponent("tone.m4a")
         await #expect(throws: MediaToolError.self) { try await MediaTools.fitSize(tone, bytes: 50_000_000, tools: tools) { _ in } }
+        // Too long for the size: nothing saved either.
+        await #expect(throws: MediaToolError.self) { try await MediaTools.fitSize(big, bytes: 10_000, tools: tools) { _ in } }
+        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("big 10KB.mp4").path))
     }
 
     // MARK: Compress audio

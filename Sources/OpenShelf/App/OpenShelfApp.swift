@@ -7,9 +7,10 @@ struct OpenShelfApp: App {
     @AppStorage(MailKeyTap.enabledKey) private var mailSingleKeys = false
     /// Reminders' single keys (ROADMAP I6 slice 1): off until turned on here.
     @AppStorage(RemindersKeyTap.enabledKey) private var remindersSingleKeys = false
+    @Bindable private var preferences = Preferences.shared
 
     var body: some Scene {
-        MenuBarExtra {
+        MenuBarExtra(isInserted: $preferences.showsMenuBarIcon) {
             Button("New Shelf") { appDelegate.shelves.newShelf() }
                 .keyboardShortcut("n")
             Button(appDelegate.shelves.areHidden ? "Show Shelves" : "Hide Shelves") { appDelegate.shelves.toggleHidden() }

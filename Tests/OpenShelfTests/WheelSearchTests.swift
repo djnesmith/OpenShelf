@@ -3,6 +3,64 @@ import Carbon.HIToolbox
 import Testing
 @testable import OpenShelf
 
+/// Every file wheel's wedges, as a keyboard wheel would offer them. The file
+/// wheel cases below are upstream's (adapted there from 3c6eae9).
+private enum FileWheels {
+    static let formats: [WheelItem] = [.pdf, .docx, .png, .jpg, .txt, .rtf, .html, .md, .epub, .odt, .tgz].map(WheelItem.convert)
+    static let tools: [WheelItem] = [.compress, .crop, .resize, .ocr, .removeBackground].map(WheelItem.tool)
+    static let actions: [WheelItem] = FileAction.allCases.map(WheelItem.action)
+
+    static func items(_ kind: WheelKind) -> [WheelItem] {
+        switch kind {
+        case .convert: formats
+        case .tools: tools
+        case .actions: actions
+        }
+    }
+
+    static var candidates: [WheelSearchCandidate] {
+        WheelCycle.order.flatMap { kind in items(kind).map { WheelSearchCandidate(item: $0, path: [kind.shortTitle]) } }
+    }
+}
+
+/// The search over the file wheels (Convert, Tools, Actions).
+struct FileWheelSearchTests {
+    private func titles(_ query: String) -> [String] {
+        WheelSearch.results(for: query, in: FileWheels.candidates).map(\.item.title)
+    }
+
+    @Test(arguments: [
+        ("do", "DOCX"),
+        ("docx", "DOCX"),
+        ("jpeg", "JPG"),
+        ("markdown", "MD"),
+        ("tar.gz", "TAR.GZ"),
+        ("cp", "Copy Path"),
+        ("rbg", "Remove BG"),
+        ("air", "Share"),
+        ("mail", "Share"),
+        ("PNG", "PNG"),
+    ])
+    func bestMatchComesFirst(query: String, expected: String) {
+        #expect(titles(query).first == expected, "\(titles(query).prefix(3))")
+    }
+
+    @Test func tiesGoToRecentThenCatalogueOrder() {
+        // Two Compress wedges (images, PDFs) score the same; catalogue order, then recency, decides.
+        let candidates = [WheelItem.tool(.compress), .tool(.compressPDF)].map { WheelSearchCandidate(item: $0, path: ["Tools"]) }
+        #expect(WheelSearch.score("comp", candidates[0]) == WheelSearch.score("comp", candidates[1]))
+        #expect(WheelSearch.results(for: "comp", in: candidates).map(\.item) == [.tool(.compress), .tool(.compressPDF)])
+        let ranked = WheelSearch.results(for: "comp", in: candidates, recent: [.tool(.compressPDF)])
+        #expect(ranked.map(\.item) == [.tool(.compressPDF), .tool(.compress)])
+    }
+
+    @Test func labelsNameTheWheelAResultIsOn() {
+        let compress = FileWheels.candidates.first { $0.item == .tool(.compress) }
+        #expect(compress?.label == "Compress · Tools")
+        #expect(WheelSearchCandidate(item: .convert(.pdf)).label == "PDF")
+    }
+}
+
 struct WheelSearchTests {
     private let text = TextContext(text: "one\ntwo", hasRichText: false, canUndo: false)
     private var textCandidates: [WheelSearchCandidate] { TextWheel.searchCandidates(for: text) }
@@ -142,6 +200,13 @@ struct WheelSearchKeyTests {
             searchCandidates: TextWheel.searchCandidates(for: context)
         )
         return items
+    }
+
+    /// Opens a keyboard wheel for a file, on Convert, with every file wheel to search.
+    private func openFileWheel(_ controller: WheelController) -> [WheelItem] {
+        controller.itemsProvider = { kind, _ in FileWheels.items(kind) }
+        #expect(controller.presentForKeyboard(urls: [URL(fileURLWithPath: "/tmp/a.pdf")], at: NSPoint(x: 400, y: 400)))
+        return controller.model.items
     }
 
     /// The preview follows the text wheel: told on opening, on every move and through
@@ -285,6 +350,54 @@ struct WheelSearchKeyTests {
         #expect(controller.model.highlighted?.item == items.last)
         #expect(controller.handleKey(key("\r", kVK_Return)))
         #expect(controller.recentCommands.isEmpty)
+    }
+
+    @Test func escapeAfterASearchRestoresTheHighlightAndPage() {
+        let controller = WheelController()
+        let items = openFileWheel(controller)
+        defer { controller.endKeyboardMode(hidingWheel: true) }
+        // Eleven formats: the wheel has a second page, reached through More.
+        #expect(controller.model.pageCount > 1)
+        #expect(controller.handleKey(key("0", kVK_ANSI_0, .command)))
+        #expect(controller.model.page == 1)
+        #expect(controller.handleKey(key("", kVK_RightArrow)))
+        let highlight = controller.model.highlightedSlot
+        type("re", into: controller)
+        #expect(controller.model.highlightedSlot == 0)
+        #expect(controller.model.page == 0)
+        #expect(controller.handleKey(key("\u{1B}", kVK_Escape)))
+        #expect(controller.model.items == items)
+        #expect(controller.model.page == 1)
+        #expect(controller.model.highlightedSlot == highlight)
+    }
+
+    /// Search covers every page: a format only on the second page is found
+    /// from the first, and More, which isn't a tool, isn't recorded as used.
+    @Test func searchReachesLaterPagesAndMoreIsNotRecentUse() {
+        let controller = WheelController()
+        let items = openFileWheel(controller)
+        defer { controller.endKeyboardMode(hidingWheel: true) }
+        #expect(!controller.model.slots.contains { $0.item == .convert(.odt) })
+        // More is the last wedge; Return on it turns the page.
+        #expect(controller.handleKey(key("", kVK_LeftArrow)))
+        #expect(controller.model.highlighted?.item == nil)
+        #expect(controller.handleKey(key("\r", kVK_Return)))
+        #expect(controller.model.page == 1)
+        #expect(controller.recentCommands.isEmpty)
+        #expect(controller.model.items == items)
+
+        type("odt", into: controller)
+        #expect(controller.model.items.first == .convert(.odt))
+    }
+
+    /// A wheel opened by a drag has no keyboard session; typing does nothing.
+    @Test func dragOpenedWheelIgnoresTyping() {
+        let controller = WheelController()
+        controller.present(FileWheels.formats, at: NSPoint(x: 400, y: 400))
+        defer { controller.dismiss(after: .zero) }
+        #expect(!controller.handleKey(key("d", kVK_ANSI_D)))
+        #expect(controller.model.search == nil)
+        #expect(controller.model.items == FileWheels.formats)
     }
 
     @Test func modifiedLettersDoNotSearch() {

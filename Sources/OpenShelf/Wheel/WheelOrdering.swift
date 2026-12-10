@@ -20,7 +20,7 @@ enum WheelOrdering {
 
     /// Conversions by the kind of file being converted. ZIP stays last.
     static let formatsBySource: [FileKind: [OutputFormat]] = [
-        .image: [.png, .jpg, .heic, .webp, .pdf, .avif, .tiff, .bmp, .docx, .jxl, .apng, .zip],
+        .image: [.png, .jpg, .heic, .webp, .pdf, .avif, .tiff, .bmp, .docx, .jxl, .apng, .icns, .ico, .zip],
         .pdf: [.docx, .jpg, .png, .txt, .pptx, .xlsx, .md, .epub, .mobi, .azw3, .fb2, .zip],
         .ebook: EbookConversion.formats + [.md, .html, .odt, .zip],
         .spreadsheet: [.xlsx, .csv, .tsv, .pdf, .ods, .numbers, .json, .yaml, .xml, .parquet, .sqlite, .zip],
@@ -28,8 +28,10 @@ enum WheelOrdering {
         .audio: [.mp3, .m4a, .wav, .txt, .srt, .flac, .aiff, .ogg, .opus, .wma, .vtt, .zip],
     ]
 
-    /// `tools` (from `FileTool.available`) in wheel order.
-    static func tools(_ tools: [FileTool]) -> [FileTool] {
+    /// `tools` (from `FileTool.available`) in wheel order. Audio files take
+    /// the same order as video, so Compress stays with the everyday tools and
+    /// Tags follows Export (FORK-FEATURES #64); `urls` is accepted for callers.
+    static func tools(_ tools: [FileTool], for urls: [URL] = []) -> [FileTool] {
         guard isPaged(tools.count) else { return tools }
         return ordered(tools, by: imageTools + videoTools)
     }

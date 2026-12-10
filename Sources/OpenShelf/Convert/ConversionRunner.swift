@@ -31,19 +31,17 @@ final class ConversionRunner {
         let tools = ExternalTools.current
         let settings = settings ?? Preferences.shared.output
         let isArchive = ConversionCatalog.archiveFormats.contains(format)
-        let title = switch format {
-        case _ where isArchive: "Compressing to \(format.title)"
-        case .extract: "Extracting"
-        default: "Converting to \(format.title)"
+        let title = if isArchive {
+            "Compressing to \(format.title)"
+        } else if format == .extract {
+            "Extracting"
+        } else {
+            "Converting to \(format.title)"
         }
         // Several files go into one archive; everything else converts per file.
         let jobs: [[URL]] = isArchive ? [urls] : urls.map { [$0] }
         run(title: title, jobs: jobs, savedSubtitle: format == .extract ? nil : "as \(format.title)", near: location, sourceShelfID: sourceShelfID) { sources, progress in
-            switch format {
-            case .zip: return [try await ArchiveConversion.zip(sources)]
-            case _ where isArchive: return [try await ArchiveConversion.archive(sources, as: format)]
-            default: break
-            }
+            if isArchive { return [try await ArchiveConversion.pack(sources, as: format)] }
             return try await Converter.convert(sources[0], to: format, tools: tools, settings: settings, progress: progress)
         }
     }
@@ -64,10 +62,14 @@ final class ConversionRunner {
         guard !jobs.isEmpty else { return }
         let previous = current
         activeBatches += 1
+        // Files received from another app stay until the batch is done with them.
+        let sources = jobs.flatMap { $0 }
+        PromisedFiles.shared.hold(sources)
         current = Task { [weak self] in
             // Batches queue behind each other so their toasts don't collide.
             await previous?.value
             await self?.execute(title: title, jobs: jobs, savedSubtitle: savedSubtitle, keepsFormat: keepsFormat, unchangedLabel: unchangedLabel, near: location, sourceShelfID: sourceShelfID, operation: operation)
+            PromisedFiles.shared.release(sources)
             self?.activeBatches -= 1
         }
     }
@@ -138,12 +140,14 @@ final class ConversionRunner {
             let title = failures.count == 1 ? "Something went wrong" : "\(failures.count) files failed"
             toasts.show(Toast(systemImage: "exclamationmark.triangle", title: title, subtitle: failure), for: .seconds(4))
         } else {
-            // Worded like the editors' confirmations. Edits say why when they couldn't keep the format.
+            // Worded like the editors' confirmations. Edits say why when they couldn't keep the format;
+            // "to Desktop" when there was nowhere to save next to the originals.
             let note = keepsFormat ? zip(jobs.map { $0[0] }, saved).lazy.compactMap { KeepFormat.note(source: $0, output: $1) }.first : nil
+            let folderName = SaveLocation.redirectedFolderName(sources: jobs.flatMap { $0 }, saved: saved)
             if let unchangedLabel {
-                toasts.show(SaveOutcome(saved: saved, unchanged: unchanged, unchangedLabel: unchangedLabel, detail: savedSubtitle).toast)
+                toasts.show(SaveOutcome(saved: saved, unchanged: unchanged, unchangedLabel: unchangedLabel, detail: savedSubtitle, folderName: folderName).toast)
             } else {
-                toasts.show(SaveOutcome(saved: saved, detail: note ?? savedSubtitle).toast)
+                toasts.show(SaveOutcome(saved: saved, detail: savedSubtitle, folderName: folderName, formatNote: note).toast)
             }
         }
     }

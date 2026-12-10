@@ -8,7 +8,9 @@ import Testing
 struct KeepVideoFormatTests {
     static let ffmpeg = URL(fileURLWithPath: "/opt/homebrew/bin/ffmpeg")
     static let ffprobe = URL(fileURLWithPath: "/opt/homebrew/bin/ffprobe")
-    static var hasFFmpeg: Bool { FileManager.default.isExecutableFile(atPath: ffmpeg.path) }
+    static var hasFFmpeg: Bool {
+        FileManager.default.isExecutableFile(atPath: ffmpeg.path) && FileManager.default.isExecutableFile(atPath: ffprobe.path)
+    }
     let tools = ExternalTools(ffmpeg: Self.ffmpeg, cwebp: nil, ffprobe: Self.ffprobe)
 
     @Test func encodingKeepsTheCodec() {
@@ -30,6 +32,13 @@ struct KeepVideoFormatTests {
         #expect(KeepFormat.presets(forVideoCodec: kCMVideoCodecType_HEVC).first == AVAssetExportPresetHEVCHighestQuality)
         #expect(KeepFormat.presets(forVideoCodec: kCMVideoCodecType_AppleProRes422HQ).first == AVAssetExportPresetAppleProRes422LPCM)
         #expect(KeepFormat.presets(forVideoCodec: kCMVideoCodecType_H264) == [AVAssetExportPresetHighestQuality])
+    }
+
+    @Test func codecNotesFitTheToastsLine() {
+        for (before, after) in [("vp9", "h264"), ("mpeg2video", "h264"), ("prores", "hevc")] {
+            let note = "Saved as \(KeepFormat.title(ofVideoCodec: after)): can’t write \(KeepFormat.title(ofVideoCodec: before))"
+            #expect(note.count <= 34, "\(note)")
+        }
     }
 
     /// H.264 + AAC in MP4, HEVC + PCM in MOV, ProRes 422 HQ + PCM in MOV, HEVC + AAC in MP4.
@@ -69,7 +78,8 @@ struct KeepVideoFormatTests {
             ("grayscale (ffmpeg)", { try await MediaTools.grayscaleWithFFmpeg($0, ffmpeg: Self.ffmpeg, tools: tools) { _ in } }, true),
             ("crop", { try await MediaTools.crop($0, to: CGRect(x: 0, y: 0, width: 160, height: 120), tools: tools) { _ in } }, false),
             ("crop (ffmpeg)", { try await MediaTools.cropWithFFmpeg($0, to: CGRect(x: 0, y: 0, width: 160, height: 120), ffmpeg: Self.ffmpeg, tools: tools) { _ in } }, true),
-            ("flip", { try await MediaTools.rotate($0, by: .flipVertical, tools: tools) { _ in } }, false),
+            ("flip", { try await MediaTools.rotate($0, by: .flipHorizontal, tools: tools) { _ in } }, false),
+            ("flip vertical", { try await MediaTools.rotate($0, by: .flipVertical, tools: tools) { _ in } }, false),
             ("turn", { try await MediaTools.rotate($0, by: .right, tools: tools) { _ in } }, true),
             ("trim", { try await MediaTools.trim($0, range: CMTimeRange(start: .zero, duration: MediaTime.cmTime(1)), tools: tools) { _ in } }, true),
             ("speed", { try await MediaTools.changeSpeed($0, rate: 2, keepsPitch: true, tools: tools) { _ in } }, false),
@@ -79,6 +89,7 @@ struct KeepVideoFormatTests {
             ("volume", { try await MediaTools.changeVolume($0, by: 3, tools: tools) { _ in } }, true),
             ("loudness", { try await MediaTools.normalizeLoudness($0, tools: tools) { _ in } }, true),
             ("metadata", { try await MediaTools.stripMetadata($0, tools: tools) { _ in } }, true),
+            ("mute", { try await MediaTools.mute($0, tools: tools) { _ in } }, false),
         ]
         for (fileName, source) in files.sorted(by: { $0.key < $1.key }) {
             let original = try await probe(source)
@@ -167,6 +178,26 @@ struct KeepVideoFormatTests {
             let frame = try await MediaTools.stillFrame(source, at: 1, tools: tools)
             #expect(frame.pathExtension == "png", "still frame on \(fileName)")
         }
+    }
+
+    /// The tools that choose their own format (Compress, Fit Size, Merge) and
+    /// Split also work on them, now that the wheel offers them.
+    @Test(.enabled(if: hasFFmpeg)) func otherToolsTakeFFmpegContainers() async throws {
+        let files = try ffmpegSources()
+        for (name, source) in files.sorted(by: { $0.key < $1.key }) {
+            let parts = try await MediaTools.split(source, into: [SplitSegment(start: 0, end: 1), SplitSegment(start: 1, end: 2)], tools: tools) { _, _ in }
+            #expect(parts.count == 2 && parts.allSatisfy { $0.pathExtension == source.pathExtension }, "split \(name)")
+            let compressed = try await MediaTools.compress(source, resolution: .p480, quality: .low, tools: tools) { _ in }
+            if let compressed { #expect(compressed.pathExtension == "mp4", "compress \(name)") }
+            // Two seconds need about 44 KB; the clips are larger than that.
+            if !MediaTools.isAlreadyUnder(source, bytes: 50_000) {
+                let fitted = try await MediaTools.fitSize(source, bytes: 50_000, tools: tools) { _ in }
+                #expect(fitted.pathExtension == "mp4", "fit size \(name)")
+            }
+        }
+        let mkv = try #require(files["clip.mkv"])
+        let merged = try await MediaTools.merge([mkv, mkv], tools: tools) { _ in }
+        #expect(try await probe(merged).duration > 3.5)
     }
 
     /// The editors' loading, which shows frames ffmpeg decodes for files AVFoundation can't open.

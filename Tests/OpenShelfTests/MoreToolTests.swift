@@ -141,7 +141,7 @@ struct MoreToolTests {
         #expect(CGImageDestinationFinalize(destination))
         #expect(GIFLoop.loopCount(of: gif) == 0)
 
-        let thrice = try GIFLoop.save(gif, plays: .threeTimes)
+        let thrice = try #require(try GIFLoop.save(gif, plays: .threeTimes))
         #expect(thrice.lastPathComponent == "Anim Plays 3×.gif")
         #expect(GIFLoop.loopCount(of: thrice) == 3)
         // In the file, the GIF's own repeat count: two more after the first play.
@@ -154,7 +154,7 @@ struct MoreToolTests {
         let delay = (frame?[kCGImagePropertyGIFDictionary] as? [CFString: Any])?[kCGImagePropertyGIFDelayTime] as? Double
         #expect(delay == 0.25)
 
-        let once = try GIFLoop.save(gif, plays: .once)
+        let once = try #require(try GIFLoop.save(gif, plays: .once))
         #expect(GIFLoop.loopCount(of: once) == 1)
         #expect(try Data(contentsOf: once).range(of: Data("NETSCAPE2.0".utf8)) == nil)
     }

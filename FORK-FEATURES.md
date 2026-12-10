@@ -62,6 +62,36 @@ fork; where they disagree with this file, this file is right. Don't install upst
 Homebrew cask here: with `--force` it would replace the fork's app in
 `/Applications/OpenShelf.app` with upstream's self-updating one.
 
+Upstream 1.11.0 added wheel search for files, a Share wedge (in place of its own AirDrop wedge),
+Photos, Mail and Safari drags as file promises, Settings → General → Storage, an About tab, a
+"Show in menu bar" toggle, a Convert-wheel formats list in Settings → Wheels, ICNS and ICO
+output, and its own copies of many fork media tools (#11, #12, #14–#17, #25, #27, #28, #56, #57,
+#64; its `docs/FORK_REVIEW.md` lists them). Where both had a version, the merge kept the fork's
+behavior and added upstream's, taking upstream's file only where it holds all of the fork's:
+Audio Tags (its editor replaces `Tools/Editors/AudioTagsEditor.swift`, adds Remove All and a
+cover preview, and shows the cover row only for MP3, M4A, M4B and FLAC; copies are "… Tagged", as
+the fork's other copies are capitalized), Still Frame and Fit Size (several files at once),
+Volume (adds Even Out), Crop to Subject, Metadata › Clean, GIF Loop (several GIFs; a GIF without
+a loop block counts as playing once, so its animated PNG now plays once too, as the GIF does),
+Mono (keeps an audio file's cover, and turns Ogg Vorbis sound into M4A, since ffmpeg's Vorbis
+encoder writes only stereo, so the fork's Ogg copies were never mono), and the format-change
+toast's shorter wording. The fork keeps: Trim and Split cutting sound exactly (re-encoded
+first; upstream copies lossy sound first and cuts to the nearest packet, which the merge keeps
+only as the fallback when the encoder fails, as ffmpeg's Vorbis encoder can on a cut), Mono making a copy of a file that
+is already mono (upstream refuses it), TAR.ZST (bsdtar runs Homebrew's
+zstd through `ChildEnvironment`'s PATH; without zstd it fails with "Can't launch external
+program: zstd"), SSA output, Metadata on audio files, Loudness as its own wedge, the ffmpeg-only
+gate for media tools (upstream also needs ffprobe), PDF Images for one PDF at 150 dpi named
+`.jpeg`, Still Frame named `.jpeg`, the fork's wheel orders (Loop before Combine), watched-folder
+arrivals bringing hidden shelves back (#38), Move and Copy's shared `transfer` and its dialog
+(#43, with upstream's bookmark, Trash and hidden-name hardening), and no Updates tab or menu
+item (#1). Settings → Storage lists the fork's own `com.djnesmith.OpenShelf` caches and settings
+(upstream's file named `app.openshelf.OpenShelf`, so Remove All would have reset upstream's app
+instead). Remove All also trashes the fork's data kept in that folder (snippets and saved text
+when they are there, `state.json`) and resets every fork setting, Mail and Reminders keys
+included; its dialog says so. Data files' Convert wheels aren't in the formats list. The Settings window is
+520 pt wide (was 460) for the sixth tab.
+
 ## Security
 
 ### 1. No in-app updates
@@ -140,7 +170,7 @@ An edit saves in the file's own format and codecs: an MP3 stays an MP3 at about 
 - Check: `swift test --filter KeepFormatTests` (includes `batchEditsSayWhyTheFormatChanged`), `--filter KeepVideoFormatTests` and `--filter ffmpegContainersKeepTheirFormat`.
 
 ### 12. Still frame
-Saves one frame of a video as a full-size image. It works on one video; with several, a toast says which one opened (`showOneFileNote`, which upstream removed for its own editors).
+Saves one frame of a video as a full-size image. Since the 1.11.0 merge (upstream's editor) it works on several videos, each with its own moment or one for all; files stay `.jpeg`.
 - Commits: b97e541
 - Files: `Sources/OpenShelf/Tools/Media/StillFrame.swift`, `Tools/Media/StillFrameEditor.swift`, `Tools/ToolLauncher.swift`
 - Check: `swift test --filter stillFrameSavesAFullSizeImage`.
@@ -170,7 +200,7 @@ Normalises sound to -16 LUFS.
 - Check: `swift test --filter bringsSoundToTheTarget`.
 
 ### 17. Volume
-Makes video and audio louder or quieter without clipping.
+Makes video and audio louder or quieter without clipping. Since the 1.11.0 merge the window also has upstream's Even Out (loudness); Loudness stays its own wedge (#16).
 - Commits: 18c4a86
 - Files: `Sources/OpenShelf/Tools/Media/MediaVolumeEditor.swift`, `Tools/Media/MediaFilters.swift`
 - Check: `swift test --filter changesVolumeWithoutClipping`.
@@ -220,7 +250,7 @@ Recognises text in images and scanned PDFs and makes text files or searchable PD
 - Check: `swift test --filter OCRTests` (`Tests/OpenShelfTests/OCRTests.swift`, upstream's copy since 1.5.0).
 
 ### 25. PDF pages to images
-Saves chosen pages at a chosen DPI. Offered for one PDF at a time; upstream's other page tools take several.
+Saves chosen pages at a chosen DPI (150 by default; JPEGs named `.jpeg`). Offered for one PDF at a time, so several PDFs' tools fit one wheel page, though the editor is upstream's batch editor since 1.11.0.
 - Commits: f6ab6eb
 - Files: `Sources/OpenShelf/Tools/PDF/PDFImagesEditor.swift`, `Convert/DocumentConversion.swift`, `Tools/FileTool.swift`
 - Check: `swift test --filter savesChosenPagesAtTheResolution`.
@@ -232,7 +262,7 @@ The Crop editor can crop around the subject that Vision finds. With several imag
 - Check: `swift test --filter cropsAroundTheSubject`.
 
 ### 27. GIF loop count
-Sets how many times a GIF plays.
+Sets how many times a GIF plays. Since the 1.11.0 merge (upstream's editor) it takes several GIFs and leaves one that already plays that many times.
 - Commits: e684f12
 - Files: `Sources/OpenShelf/Tools/Editors/GIFLoopEditor.swift`
 - Check: `swift test --filter setsHowManyTimesAGIFPlays`.
@@ -561,11 +591,11 @@ While Mail is in front, ⌃⌥U opens Mail's own right-click menu on the one sel
 - Check: `swift test --filter 'SnippetsTests|SnippetWheelTests'`. In the app: cursor in a TextEdit document, ⌃⌥I, Dates & Times ▸, ISO Date: today's date appears. A file `Reply.txt` holding `Dear {cursor},` in the snippets folder: the cursor lands before the comma.
 
 ### 64. Edit audio tags (ROADMAP F5)
-David, 2026-11-19: "editing the metadata tags of files like mp3s". Tools › Tags on audio files (shown when ffmpeg is installed) opens a window with Title, Artist, Album, Album Artist, Track, Disc, Year, Genre and Comment, read with ffprobe (any case, and the other names files use: album artist, tracknumber, discnumber, date and year, description). For several files a field they disagree on shows "Mixed" and is left alone unless typed over; only fields that change are written, and an emptied field clears its tag. Cover: kept, removed, or replaced from a JPEG or PNG (an attached picture). Saved as a copy beside each file ("… tagged") unless "Change the original files" is on, which writes a finished copy and swaps it in, so a failure leaves the original as it was. ffmpeg copies the streams (`-c copy`, `-map_metadata 0`), so the sound is never re-encoded; MP3s get ID3 v2.3, which Finder and Music read. Checked on MP3, M4A and FLAC.
+David, 2026-11-19: "editing the metadata tags of files like mp3s". Tools › Tags on audio files (shown when ffmpeg is installed) opens a window with Title, Artist, Album, Album Artist, Track, Disc, Year, Genre and Comment, read with ffprobe (any case, and the other names files use: album artist, tracknumber, discnumber, date and year, description). For several files a field they disagree on shows "Mixed" and is left alone unless typed over; only fields that change are written, and an emptied field clears its tag. Cover: kept, removed, or replaced from a JPEG or PNG (an attached picture). Saved as a copy beside each file ("… Tagged" since the 1.11.0 merge) unless "Change the original files" is on, which writes a finished copy and swaps it in, so a failure leaves the original as it was. ffmpeg copies the streams (`-c copy`, `-map_metadata 0`), so the sound is never re-encoded; MP3s get ID3 v2.3, which Finder and Music read. Checked on MP3, M4A and FLAC.
 - On the audio Tools wheel, Compress is now ranked with the everyday tools (it was unranked and only fit on page two by luck); Tags comes after Export.
 - Commits: this one
-- Files: `Sources/OpenShelf/Tools/Media/AudioTags.swift`, `Tools/Editors/AudioTagsEditor.swift`, `Tools/FileTool.swift` (`audioTags`), `Tools/ToolLauncher.swift`, `Wheel/WheelOrdering.swift`
-- Check: `swift test --filter AudioTagsTests` (the round trip runs when ffmpeg is installed). In the app: drag an MP3, Tools › Tags, change the title, Save; the "… tagged" copy shows the new title in Finder's Get Info.
+- Files: `Sources/OpenShelf/Tools/Media/AudioTags.swift`, `Tools/Media/AudioTagsEditor.swift` (upstream's since 1.11.0), `Tools/FileTool.swift` (`audioTags`), `Tools/ToolLauncher.swift`, `Wheel/WheelOrdering.swift`
+- Check: `swift test --filter AudioTagsTests` (the round trip runs when ffmpeg is installed). In the app: drag an MP3, Tools › Tags, change the title, Save; the "… Tagged" copy shows the new title in Finder's Get Info.
 
 ### 65. Live preview beside the text wheel (ROADMAP C13)
 David, 2026-11-19: "a preview of the text changing ... to the right of the wheel, when you hover over the button that would change the text it would automatically show the change". Hovering a text tool, or moving to it with the arrow keys, shows a pane to the right of the wheel (the left, when there's no room) with the text as it would be after the tool, scrolled to just above the first changed line. Choosing the tool works exactly as before. Decided for now: pure text tools show their result ("Nothing to change." when they wouldn't), Generate tools show an example, Count, the hashes and JWT, Re-indent and To Markdown (which run another program), Markdown Link (which reads the clipboard), Convert, Undo and Edit show one line saying what they do, and sub-wheels, Back and snippets show nothing. The plain result is shown, not a diff. It is computed off the main thread and dropped when the highlight moves; it never touches the source app or the clipboard, never takes focus and lets clicks through. Settings › Wheels › "Show a preview beside the text wheel" (on; `TextWheelPreview`).

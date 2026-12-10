@@ -141,7 +141,7 @@ final class SpeedModel {
                     }
                     outputs.append(output)
                 }
-                actions.saved(outputs, editing: urls[0])
+                actions.saved(outputs, editing: urls)
             } catch is CancellationError {
                 self?.exportProgress = nil
             } catch {

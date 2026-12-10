@@ -68,13 +68,14 @@ the file on a wedge and it's done, saved right next to the original.
 - **⇧ Convert wheel:** images, PDFs, documents, spreadsheets, slides, audio,
   video, subtitles and archives into the formats that make sense for them (JPG,
   PNG, HEIC, AVIF, WEBP, PDF, DOCX, Markdown, EPUB, PPTX, XLSX, CSV, MP3, OGG,
-  MKV, WebM, GIF, ZIP, TAR.GZ, …), with the codec, quality, size and
+  MKV, WebM, GIF, ICNS, ASS, ZIP, TAR.GZ, 7Z, …), with the codec, quality, size and
   bitrate yours to choose
 - **⇧⌥ Tools wheel:** for images — Crop, Resize, Remove Background, Add
-  Background, Annotate, Redact, Edit, Compress, Metadata, Read QR, OCR; for PDFs —
-  Combine, Pages, Split, Compress, Metadata, OCR; for video and audio — Trim,
-  Speed, Crop, Rotate, Split, Merge, Compress, Mute
-- **⌃ Actions wheel:** Shelf · Add to Shelf · AirDrop · Copy · Move · Copy Path · Terminal
+  Background, Annotate, Redact, Edit, Compress, Metadata, Read QR, OCR, and Loop
+  for GIFs; for PDFs — Combine, Pages, Split, Images, Compress, Metadata, OCR;
+  for video and audio — Trim, Speed, Crop, Rotate, Split, Merge, Compress, Fit
+  Size, Mute, Still Frame, Volume, Metadata, Mono, Tags
+- **⌃ Actions wheel:** Shelf · Add to Shelf · Share · Copy · Move · Copy Path · Terminal
 - **Shelves:** stacked preview, expandable grid/list, multi-select, drag out to
   any app, Quick Look (Space), dock to the left/right screen edge, multiple shelves
 - Works system-wide with **no Accessibility permission**
@@ -139,10 +140,12 @@ PDF, crop with the Tools wheel, split a PDF, trim a video, put files on a
 shelf, open a wheel without dragging, and choose a conversion's settings.
 Skip any step or the whole tour; pick it up again from the menu bar (**Take
 the Tour…**) or Settings → General, where **Start Over** begins afresh. Your
-own files are never touched, and the practice folder can be removed at the end.
+own files are never touched. When you close the tour the practice files are
+cleared away; if you made something from them, it asks first.
 
 Everything starts with a drag. Press on a file in Finder, on the Desktop, or in
-any app that lets you drag files, and **keep holding** while you tap a key.
+any app that lets you drag files (a photo in Photos, a Mail attachment, an
+image in Safari), and **keep holding** while you tap a key.
 
 1. Start dragging one or more files.
 2. While still dragging, tap a key. You don't need to keep holding it:
@@ -174,6 +177,15 @@ first time. Change or turn off the shortcut in Settings → Wheels.
 then press that number to run it. **⌘0** turns More or Back. Numbering starts
 again on each page; **⌘⌥number** opens conversion settings where available.
 
+**Search:** in a wheel opened with ⌃⌥Space, type to narrow the wedges. A
+search bar replaces the label above the wheel, and the matches from every page
+of the Convert, Tools and Actions wheels become the wedges, best first: "do"
+finds DOCX, "jpeg" finds JPG. Pick one with the arrow keys and Return, a click
+or ⌘ and its number. **⌘F** selects the query so the next letter replaces it.
+**Backspace** to empty or **Esc** puts the wheel back as it was; a second
+**Esc** closes it. A wheel doesn't search while you're still dragging; once
+files are dropped on More or Back and it stays open, you can type there too.
+
 Tip: on a trackpad, press the key *after* the drag has started. Holding ⌃
 before you click turns the click into a right-click.
 
@@ -182,13 +194,15 @@ before you click turns the click into a right-click.
 The wheel only offers formats that make sense for what you're dragging, and
 never the format it's already in. The result is saved **next to the original**
 and nothing is ever overwritten (`Photo.jpg` → `Photo.png`, `Photo 2.png`, …).
+Files dragged from Photos, Mail or Safari have no folder of their own, so their
+results are saved to the Desktop.
 A small card next to the pointer shows progress; click its **×** to cancel.
 
 <p align="center"><img src="docs/images/progress.png" alt="Progress card next to the pointer" width="300"></p>
 
 | Drag a… | Convert to |
 |---|---|
-| Image (JPG, PNG, HEIC, SVG, …) | PNG, JPG, WEBP², HEIC, TIFF, AVIF, BMP, PDF, DOCX, ZIP |
+| Image (JPG, PNG, HEIC, SVG, …) | PNG, JPG, WEBP², HEIC, TIFF, AVIF, BMP, PDF, DOCX, ICNS⁹, ICO⁹, ZIP |
 | PDF | DOCX, JPG, PNG, TXT, Markdown, EPUB, PPTX, XLSX, MOBI⁸, AZW3⁸, ZIP |
 | Document (TXT, RTF, RTFD, DOCX, DOC, ODT, HTML, Markdown) | PDF, DOCX, TXT, Markdown, EPUB, HTML, RTF, ODT⁶, PAGES³, ZIP |
 | Book (EPUB)⁶ ⁸ | MOBI⁸, AZW3⁸, PDF⁷ ⁸, DOCX⁶, Markdown⁶, HTML⁶, ODT⁶, TXT⁶, ZIP |
@@ -201,13 +215,14 @@ A small card next to the pointer shows progress; click its **×** to cancel.
 | Keynote deck | PDF⁴, PPTX¹, JPG⁴, PNG⁴ (one image per slide), ZIP |
 | Audio (MP3, M4A, WAV, AIFF, FLAC, OGG², Opus², WMA², …) | MP3², M4A, WAV, AIFF, FLAC, OGG², Opus², WMA², TXT⁵, SRT⁵, VTT⁵, ZIP |
 | Video (MP4, MOV, MKV², WebM², AVI², WMV², …) | MP4, MOV, M4A, GIF, MP3², MKV², WebM², AVI², WMV², SRT⁵, VTT⁵, ZIP |
-| Subtitles (SRT, VTT) | TXT, SRT, VTT, ZIP |
-| Archive (ZIP, TAR, GZ, 7Z, RAR) | Unzip into a folder |
-| Folder or anything else | ZIP, TAR, TAR.GZ |
+| Subtitles (SRT, VTT) | TXT, SRT, VTT, ASS², TTML², ZIP |
+| Subtitles (ASS², SSA²) | SRT, VTT, TXT, ASS, TTML, ZIP |
+| Archive (ZIP, TAR, GZ, XZ, 7Z, RAR) | Unzip into a folder |
+| Folder or anything else | ZIP, TAR, TAR.GZ, TAR.XZ, 7Z |
 
 Drag several files at once to convert them all; mixed selections show only the
-formats every file supports. Several files sent to ZIP, TAR or TAR.GZ go into
-one archive.
+formats every file supports. Several files sent to ZIP, TAR, TAR.GZ, TAR.XZ or
+7Z go into one archive; all five are made with macOS's own tools.
 
 ³ Offered when Pages, Numbers or Keynote is installed; that app does the
 saving, so macOS asks once whether OpenShelf may control it (Privacy &
@@ -219,9 +234,11 @@ each file: a PDF of every page in older files, a picture of the first page
 
 ¹ Needs LibreOffice. ² Needs ffmpeg (`brew install webp` also adds WebP).
 ⁵ Needs whisper.cpp and a speech model (see [Optional command-line tools](#optional-command-line-tools)).
-⁶ Needs Pandoc; without it an EPUB offers ZIP, TAR and TAR.GZ as before. ODT is offered for Markdown, Word, ODT, HTML and RTF.
+⁶ Needs Pandoc; without it an EPUB offers ZIP, TAR, TAR.GZ, TAR.XZ and 7Z as before. ODT is offered for Markdown, Word, ODT, HTML and RTF.
 ⁷ Through Pandoc, also needs a typesetter (see below); with calibre installed, calibre makes it instead.
 ⁸ Needs calibre.
+⁹ An app icon: ICNS holds 16 to 1024 px (made with macOS's iconutil), ICO
+16 to 256 px; the picture is fitted inside a transparent square.
 
 Both are free and optional. Install them from **Settings → Extra Formats**: one
 click downloads the official build (ffmpeg from
@@ -234,7 +251,9 @@ down too (or libreoffice.org is), and you have Homebrew, **Install with
 Homebrew** runs `brew install` for you. Copies from Homebrew (`brew install ffmpeg`,
 `brew install --cask libreoffice`) are used too and take precedence. Without
 them those wedges are hidden, and dragging a file only they can open (an MKV,
-a PowerPoint deck) says which one it needs. GIFs from video are made without
+a PowerPoint deck) says which one it needs. With ffmpeg, MKV, WebM and AVI
+also get the Tools wheel, Fit Size, Volume and Metadata appear for video, and
+Fit Size, Volume, Mono and Tags for audio. GIFs from video are made without
 ffmpeg, though it makes slightly cleaner ones when installed.
 
 #### Markdown and Word documents
@@ -308,13 +327,20 @@ Out of the box, every conversion picks its own encoding. To choose instead,
 open **Settings → Output**:
 
 - **Video** (MP4, MOV, MKV, WebM, AVI, WMV): the codec (H.264 or HEVC, for
-  MP4, MOV and MKV), the quality (Best, Balanced, Smaller, or a custom bitrate
-  in Mb/s) and the largest size (4K, 1080p, 720p or 480p; videos are never
-  enlarged and keep their shape). HDR videos stay HEVC to keep their colours.
+  MP4, MOV and MKV), the quality (Best, Balanced, Smaller, a constant quality
+  (CRF 15–35), or a custom bitrate in Mb/s) and the largest size (4K, 1080p,
+  720p or 480p; videos are never enlarged and keep their shape). HDR videos
+  stay HEVC to keep their colours. Constant quality spends what each scene
+  needs rather than a fixed bitrate, often making much smaller files (for
+  example CRF 22 with HEVC). It needs ffmpeg, which then encodes MP4 and MOV
+  too (x264 or x265, as macOS's own encoders have no CRF); it applies to MP4,
+  MOV and MKV, while WebM, AVI and WMV keep their Automatic quality.
 - **Audio:** a fixed bitrate, 96–320 kb/s, for MP3, M4A, OGG, Opus and WMA and
   for the sound in converted videos. Automatic follows the original's quality.
-- **Images:** the quality of JPEG, HEIC, AVIF and WebP, and whether the
-  camera, date and location are kept.
+- **Images:** a quality for each of JPEG, HEIC, AVIF and WebP (say HEIC 98%,
+  JPEG 90%, WebP 75%), chosen from the Quality menu's submenus, and whether
+  the camera, date and location are kept. PDF pages saved as JPEG follow
+  JPEG's quality.
 - **GIFs from videos:** the width (480, 720 or 1080 px, or the video's own up
   to 1920) and the frame rate (10–24 fps).
 
@@ -332,22 +358,75 @@ WAV, ZIP, …) convert right away.
 
 | Drag a… | Tools |
 |---|---|
-| Image | **Compress** · **Metadata** · **Edit** · **Annotate** · **Add BG** · **Crop** · **Resize** · **Remove BG** · **Redact** · **Read QR** · **OCR** |
+| Image | **Compress** · **Metadata** · **Edit** · **Annotate** · **Add BG** · **Crop** (with Crop to Subject) · **Resize** · **Remove BG** · **Redact** · **Read QR** · **OCR** |
+| GIF | The image tools, then **Loop** |
 | Several images or PDFs | **Combine** into one PDF |
-| PDF | **Pages** (reorder, rotate, delete) · **Split** · **Compress** · **Metadata** · **OCR** |
-| Video | **Trim** · **Speed** · **Crop** · **Rotate** · **Split** · **Compress** · **Mute** |
-| Audio | **Trim** · **Speed** · **Split** |
+| PDF | **Pages** (reorder, rotate, delete) · **Split** · **Images** (chosen pages as PNG or JPEG, 72–600 dpi) · **Compress** · **Metadata** · **OCR** |
+| Video | **Trim** · **Speed** · **Crop** · **Rotate** · **Split** · **Compress** · **Fit Size**† · **Mute** · **Still Frame** · **Volume**† (louder, quieter, or evened out) · **Metadata**† (remove) |
+| Audio | **Trim** · **Speed** · **Split** · **Volume**† (louder, quieter, or evened out) · **Mono**† · **Tags**† (with cover art) · **Fit Size**† |
 | Several videos, or several audio files | **Merge** into one file |
+
+† Needs ffmpeg. With ffmpeg, MKV, WebM and AVI get the same video tools.
 
 **OCR:** drop images, PDFs, or a mixture on OCR, choose **Searchable PDF** or
 **Text**, then Save. Recognition runs on this Mac in your supported system
 languages. Existing PDF text is preserved; scanned pages are read individually.
 Results are saved beside each original as `Name OCR.pdf` or `Name OCR.txt`.
 
+**Crop to Subject:** the viewfinder button beside Crop's size fields crops
+around what the picture is of, found by Vision, in the chosen aspect ratio.
+With several images sharing one crop, each is cropped around its own subject.
+When there's no clear subject, the crop stays as it was and the editor says so.
+
+**Images (PDF):** type the pages to save (`1-3, 7`, or leave it empty for
+all), choose PNG or JPEG and 72, 150, 300 or 600 dpi; each page is saved
+beside the PDF as `Report Page 1.png`. JPEGs use the JPEG quality in
+Settings → Output. The Convert wheel's PDF → PNG/JPG still saves every page
+at 300 dpi.
+
+**Loop:** choose how many times a GIF plays (forever, once, 2, 3 or 5
+times) and Save; a copy with every frame and its timing is saved as
+`Anim Loop Forever.gif` or `Anim Plays 3×.gif`. GIFs that already play that
+often are left alone.
+
+**Still Frame:** pick a moment with the slider (or type a time) and save that
+frame as a full-size PNG or JPEG beside the video, like `Clip Frame 12.5s.png`.
+
+**Fit Size:** choose 10, 25 or 50 MB, or any size, and get a copy under it,
+for email and chat limits: video becomes H.264 MP4, smaller in picture as the
+size shrinks, and audio becomes AAC M4A. Files already under the size are
+left alone, and one too long to fit says the smallest size that works.
+
+**Volume:** make video and audio up to 20 dB louder or quieter, with a
+limiter so loud parts don't distort, or **Even Out** their loudness to
+−16 LUFS, the level podcasts and streaming use. Saved as `Song Louder.mp3`,
+`Song Quieter.mp3` or `Song Normalized.mp3`; a video's picture is copied.
+
+**Metadata** (video): a copy without its title, dates, location, chapters,
+cover or encoder tag, like `Clip Clean.mp4`; picture and sound are copied,
+not re-encoded.
+
+**Mono:** an audio file mixed down to one channel, like `Song Mono.mp3`.
+
+**Tags:** edit an audio file's title, artist, album, album artist, track,
+disc, year, genre, comment and cover art (MP3, M4A and FLAC hold a cover).
+With several files, a field they disagree on shows **Mixed** and is left
+alone unless you type over it. **Remove All** clears every tag and the cover.
+A copy is saved beside each file (`Song Tagged.mp3`, or `Song Clean.mp3`
+after Remove All); turn on **Change the original files** to change them
+instead, each replaced only once its changed copy is complete. The sound is
+copied, never re-encoded.
+
+Edits keep their file's format: a trimmed MP3 stays an MP3 and a cropped HEVC
+video stays HEVC in its own container (with ffmpeg for formats macOS can't
+write). When a format can't be kept, the saved message says what it became
+and why.
+
 Most tools open a small editor. Make your changes and press the button at the
 bottom right (or Return); a copy is saved next to the original with a suffix,
 like `Photo Cropped.jpg`, so you can drag the result straight back into another
-wheel. **Read QR**, **Combine** and **Mute** run immediately without an editor.
+wheel. **Read QR**, **Combine**, **Mute**, **Mono** and video **Metadata** run
+immediately without an editor.
 
 Every editor works on several files at once. Drop five photos on **Crop**, set
 the crop once, and **Same for all** applies it to every one (the top half stays
@@ -364,9 +443,9 @@ separate edits per file, and Trim and Split start with each file on its own.
 |---|---|
 | **Shelf** | Puts the files on a new floating shelf next to the pointer |
 | **Add to Shelf** | Adds them to the shelf you used last (shown when a shelf is open) |
-| **AirDrop** | Opens AirDrop with the files |
+| **Share** | Opens the share menu at the pointer: Messages, Mail, AirDrop, Notes and more |
 | **Copy** | Copies the files; paste in Finder to duplicate them |
-| **Move** | Asks for a folder and moves the files there |
+| **Move** | Asks for a folder (opening on the last one you moved to) and moves the files there. If a name is taken, choose Keep Both, Replace (the old one goes to the Trash) or Skip |
 | **Copy Path** | Copies the full path of each file |
 | **Terminal** | Opens Terminal in the file's folder |
 
@@ -392,6 +471,13 @@ any time, and drag them out to any app or folder when you need them.
   moved or renamed the files in the meantime.
 - Closing a shelf never touches your files. **New Shelf** and **Close All
   Shelves** are in the menu-bar menu.
+- **Hide Shelves** in the menu-bar menu puts every shelf out of sight, edge
+  tabs too, without closing them; the item then reads **Show Shelves** and
+  brings each back as it was, a docked shelf still docked. Making a new shelf,
+  adding files to a shelf from the wheel or Shortcuts, or picking a shelf in
+  the menu also brings them back. Files from watched folders and conversion
+  results join hidden shelves out of sight. Shelves are saved as usual while
+  hidden, and all show again after a relaunch.
 
 #### Watched folders
 
@@ -422,7 +508,7 @@ this Mac and save results next to the originals, never overwriting them.
 
 | Action | What it does |
 |---|---|
-| **Convert Files** | Converts files to any format the Convert wheel offers; files already in that format pass through, and ZIP, TAR and TAR.GZ put everything in one archive |
+| **Convert Files** | Converts files to any format the Convert wheel offers; files already in that format pass through, and ZIP, TAR, TAR.GZ, TAR.XZ and 7Z put everything in one archive |
 | **Compress Images and PDFs** | Smaller copies, Light, Balanced or Strong; a file that can't get smaller passes through |
 | **Extract Text (OCR)** | Saves the text of images and scanned PDFs as a text file or a searchable PDF |
 | **Remove Background** | Cuts out the subject of each photo as a transparent PNG |
@@ -455,10 +541,16 @@ from the menu bar, or turn automatic checks and installs on or off in Settings.
 Click the OpenShelf wheel in the menu bar → **Settings…** (⌘,). It opens on the
 tab you used last:
 
-- **General:** open OpenShelf at login, and take the tour again or start it
-  over (also in the menu as **Take the Tour…**)
-- **Wheels:** the keys that open each wheel while dragging, and the shortcut
-  for Finder or shelf selections
+- **General:** open OpenShelf at login, show or hide the menu bar icon, and
+  take the tour again or start it over (also in the menu as **Take the
+  Tour…**). With the icon hidden, open OpenShelf again from Finder or
+  Spotlight to get back to Settings. **Storage** lists what OpenShelf keeps
+  on your Mac and how much room it takes (see [Removing OpenShelf](#removing-openshelf))
+- **Wheels:** the keys that open each wheel while dragging, the shortcut
+  for Finder or shelf selections, and which formats the Convert wheel shows
+  for each kind of file (untick AVIF for images, say). ZIP always stays, a
+  wheel always keeps at least one conversion, and Shortcuts and watched
+  folders still convert to hidden formats
 - **Shelves:** remove files from a shelf after dragging them out, restore
   shelves at launch, hide docked shelves at the screen edge, add conversion
   results back to the shelf, and [watched folders](#watched-folders)
@@ -467,17 +559,44 @@ tab you used last:
 - **Extra Formats:** install or remove ffmpeg, LibreOffice and Pandoc, and
   see which [optional command-line tools](#optional-command-line-tools) are found
 - **Updates:** automatic checks and installs, and Check Now
+- **About:** OpenShelf's version, links to [openshelf.space](https://openshelf.space)
+  and the source on GitHub, and its MIT license (also in the menu as **About
+  OpenShelf**)
 
 If the wheel icon is out of sight (behind the notch, or tucked into the menu
 bar's overflow on macOS 27), open OpenShelf again from Finder or Spotlight and
 Settings opens. Pressing the wheel shortcut (⌃⌥Space) twice with no files
 selected does the same.
 
-ffmpeg and ffprobe that OpenShelf installs live in
+ffmpeg, ffprobe and Pandoc that OpenShelf installs live in
 `~/Library/Application Support/OpenShelf/Tools`; LibreOffice goes to
-`~/Applications`. Remove in Settings deletes them (LibreOffice goes to the
-Trash). They aren't updated automatically: OpenShelf only goes online for them
-when you click Install.
+`~/Applications`. Remove in Settings moves them to the Trash. They aren't
+updated automatically: OpenShelf only goes online for them when you click
+Install.
+
+### Removing OpenShelf
+
+**Settings → General → Storage** lists everything OpenShelf keeps, with its
+size and a button to show it in Finder:
+
+| What | Where | In Storage |
+|---|---|---|
+| ffmpeg, ffprobe and Pandoc it installed | `~/Library/Application Support/OpenShelf/Tools` | Remove… |
+| LibreOffice it installed | `~/Applications/LibreOffice.app` | Remove… |
+| Speech models you added | `~/Library/Application Support/OpenShelf/Models` | Remove…, one model at a time |
+| The tour's practice files | `~/Library/Application Support/OpenShelf/Practice` | Remove… |
+| Files kept by Add to Shelf in Shortcuts | `~/Library/Application Support/OpenShelf/From Shortcuts` | Remove… |
+| Update downloads and cached web data | `~/Library/Caches/app.openshelf.OpenShelf` | Clear… |
+| Saved shelves and watched folders | `shelves.json` and `watched-folders.json` in `~/Library/Application Support/OpenShelf` | Remove All only |
+| Settings | `~/Library/Preferences/app.openshelf.OpenShelf.plist` | Remove All only (reset) |
+| Web data from update checks | `~/Library/HTTPStorages/app.openshelf.OpenShelf` and `~/Library/WebKit/app.openshelf.OpenShelf` | Remove All only |
+
+Everything removed goes to the Trash, after you confirm. Tools installed with
+Homebrew, or a LibreOffice you installed yourself, aren't OpenShelf's and
+aren't listed. **Remove All…** moves all of it to the Trash, resets
+OpenShelf's settings, turns off Open at login and quits; then drag OpenShelf
+from Applications to the Trash. Installed with Homebrew,
+`brew uninstall --cask --zap openshelf` removes the app and the same files.
 
 ## Tech stack
 
@@ -529,6 +648,12 @@ writes a test with vim's results: run it, then `swift test --filter VimCompare`.
 
 You can also open `Package.swift` in Xcode.
 
+The website's screenshots of the wheels, editors and Settings are rendered
+offscreen, without launching the app: `scripts/render-website-assets.sh
+[folder]` draws them at 2× in dark mode with sample files and saves WebPs
+(default `build/website-assets`). It runs `WebsiteAssetRenderTests`, which a
+plain `swift test` skips.
+
 ## Project layout
 
 ```
@@ -537,7 +662,7 @@ Sources/OpenShelf/
   DragDetection/  system-wide drag + modifier detection
   Wheel/          wheel items, geometry, overlay panel, SwiftUI rendering
   Convert/        format catalog, converters, progress runner
-  Install/        downloading, checking and installing ffmpeg and LibreOffice
+  Install/        downloading, checking and installing ffmpeg, LibreOffice and Pandoc
   Tools/          tool list, launcher, editor window host
   Tools/Editors/  image editors (crop, add background, annotate, …)
   Tools/PDF/      PDF tools (combine, pages, split, compress, metadata)
@@ -547,6 +672,7 @@ Sources/OpenShelf/
   Intents/        Shortcuts and Spotlight actions (App Intents)
   Support/        file actions, Quick Look
   Settings/       settings window
+  Tour/           guided tour window, steps and practice files
   WatchedFolders/ folders watched for new files, and what to do with them
 ```
 
@@ -584,12 +710,13 @@ Installed copies find updates through Sparkle, which reads
 only installs updates signed with the project's EdDSA key (the
 `SPARKLE_PRIVATE_KEY` secret; the public key is `SUPublicEDKey` in
 `Support/Info.plist`). The feed is kept apart from GitHub's "latest release" so
-Windows releases in this repository can't affect it; each release still
-attaches `appcast.xml` for copies from 1.9.0 and earlier. The workflow also
-updates the Homebrew cask in
+the Windows pre-releases (`win-v…` tags) on this repository's Releases page
+can't affect it; each release still attaches `appcast.xml` for copies from
+1.9.0 and earlier. The workflow also updates the Homebrew cask in
 [Manan-Santoki/homebrew-tap](https://github.com/Manan-Santoki/homebrew-tap)
 (template: `Casks/openshelf.rb`). The **CI** workflow builds and tests every
-push and pull request.
+push to `main` and every pull request, except ones that only change docs
+(Markdown, `docs/` or the license).
 
 Repository secrets used by the Release workflow:
 

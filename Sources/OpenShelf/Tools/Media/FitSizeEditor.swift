@@ -1,100 +1,82 @@
-import Observation
 import SwiftUI
 
-/// Re-encodes videos and audio files to come in under a chosen size.
+/// Re-encodes videos and audio files to come in under a chosen size, for
+/// email and chat limits. Files already under it are left alone.
 struct FitSizeEditor: View {
-    static let windowSize = CGSize(width: 420, height: 280)
-    static let presets: [Int] = [10, 25, 50]
+    static func windowSize(for count: Int) -> CGSize {
+        CGSize(width: 440, height: 260)
+    }
 
+    static let presets: [Int] = [10, 25, 50]
+    static let defaultMegabytes = 25
+
+    let urls: [URL]
     let actions: EditorActions
-    @State private var model: FitSizeModel
+    @State private var megabytes: Int? = Self.defaultMegabytes
+    @State private var batch = MediaBatchExport()
 
     init(urls: [URL], actions: EditorActions) {
+        self.urls = urls
         self.actions = actions
-        _model = State(initialValue: FitSizeModel(urls: urls))
     }
+
+    private var title: String {
+        urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) files"
+    }
+
+    private var isValid: Bool { (megabytes ?? 0) > 0 }
 
     var body: some View {
         EditorChrome(
             title: "Fit Size",
             primaryTitle: "Save",
-            isPrimaryEnabled: model.exportProgress == nil && model.megabytes > 0,
+            isPrimaryEnabled: batch.progress == nil && isValid,
             actions: actions,
-            onReset: { model.megabytes = 25 },
-            onPrimary: { model.save(actions: actions) }
+            onReset: { megabytes = Self.defaultMegabytes },
+            onPrimary: save
         ) {
             VStack(alignment: .leading, spacing: 14) {
-                Text(model.title)
+                Text(title)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 EditorRow(label: "Under") {
                     ForEach(Self.presets, id: \.self) { preset in
-                        Button("\(preset) MB") { model.megabytes = preset }
+                        Button("\(preset) MB") { megabytes = preset }
                             .buttonStyle(.bordered)
-                            .tint(model.megabytes == preset ? .accentColor : nil)
+                            .tint(megabytes == preset ? .accentColor : nil)
                     }
-                    TextField("MB", value: $model.megabytes, format: .number)
+                    TextField("MB", value: $megabytes, format: .number)
+                        .textFieldStyle(.roundedBorder)
                         .frame(width: 56)
                         .multilineTextAlignment(.trailing)
+                        .accessibilityLabel("Size in megabytes")
                     Text("MB").font(.system(size: 12)).foregroundStyle(.secondary)
                 }
-                Text("Video becomes H.264 MP4 and audio AAC M4A, at the quality that fits.")
+                Text("Video becomes H.264 MP4 and audio AAC M4A, at the best quality that fits. Files already under the size are left alone.")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-                if let progress = model.exportProgress {
-                    MediaExportProgress(progress: progress, detail: model.progressDetail)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let progress = batch.progress {
+                    MediaExportProgress(progress: progress, detail: batch.detail)
                 }
                 Spacer(minLength: 0)
             }
         }
-        .onDisappear(perform: model.cancel)
-    }
-}
-
-@MainActor
-@Observable
-final class FitSizeModel {
-    let urls: [URL]
-    var megabytes = 25
-    private(set) var exportProgress: Double?
-    private(set) var progressDetail: String?
-    @ObservationIgnored private var exportTask: Task<Void, Never>?
-
-    init(urls: [URL]) {
-        self.urls = urls
+        .onDisappear { batch.cancel() }
     }
 
-    var title: String {
-        urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) files"
-    }
-
-    func cancel() {
-        exportTask?.cancel()
-    }
-
-    func save(actions: EditorActions) {
-        exportProgress = 0
-        let urls = urls
-        // ByteCountFormatter's MB: 1,000,000 bytes.
+    private func save() {
+        guard let megabytes, megabytes > 0 else { return }
+        // ByteCountFormatter's MB, as the saved name shows it: 1,000,000 bytes.
         let bytes = Int64(megabytes) * 1_000_000
-        exportTask = Task { [weak self] in
-            var outputs: [URL] = []
-            do {
-                for (index, url) in urls.enumerated() {
-                    self?.progressDetail = urls.count > 1 ? "Exporting \(index + 1) of \(urls.count)…" : nil
-                    outputs.append(try await MediaTools.fitSize(url, bytes: bytes) { fraction in
-                        Task { @MainActor in self?.exportProgress = (Double(index) + fraction) / Double(urls.count) }
-                    })
-                }
-                actions.saved(outputs)
-            } catch is CancellationError {
-                self?.exportProgress = nil
-            } catch {
-                self?.exportProgress = nil
-                self?.progressDetail = nil
-                actions.failed(error)
-            }
+        let jobs = urls.filter { !MediaTools.isAlreadyUnder($0, bytes: bytes) }
+        let outcome = SaveOutcome(
+            saved: [], unchanged: urls.count - jobs.count,
+            savedLabel: "fitted", unchangedLabel: "already under \(megabytes) MB"
+        )
+        batch.start(jobs.count, outcome: outcome, actions: actions) { index, progress in
+            [try await MediaTools.fitSize(jobs[index], bytes: bytes, progress: progress)]
         }
     }
 }

@@ -15,6 +15,8 @@ final class Preferences {
         static let openWheelShortcut = "openWheelShortcut"
         static let showsCommandLineTools = "showsCommandLineTools"
         static let output = "outputSettings"
+        static let showsMenuBarIcon = "showsMenuBarIcon"
+        static let hiddenWheelFormats = "hiddenConvertWheelFormats"
 
         static func trigger(_ kind: WheelKind) -> String {
             switch kind {
@@ -61,9 +63,20 @@ final class Preferences {
         didSet { defaults.set(Self.encode(openWheelShortcut), forKey: Key.openWheelShortcut) }
     }
 
+    /// Show OpenShelf's icon in the menu bar. With it hidden, Settings is
+    /// reached by opening OpenShelf again from Finder or Spotlight.
+    var showsMenuBarIcon: Bool {
+        didSet { defaults.set(showsMenuBarIcon, forKey: Key.showsMenuBarIcon) }
+    }
+
     /// How the Convert wheel encodes what it writes (Settings → Output).
     var output: OutputSettings {
         didSet { defaults.set(output.stored, forKey: Key.output) }
+    }
+
+    /// Formats left off the Convert wheel, by kind of file (Settings → Wheels).
+    var hiddenWheelFormats: HiddenWheelFormats {
+        didSet { defaults.set(hiddenWheelFormats.stored, forKey: Key.hiddenWheelFormats) }
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -82,6 +95,8 @@ final class Preferences {
         addsConversionResultsToShelf = defaults.object(forKey: Key.addsConversionResultsToShelf) as? Bool ?? true
         openWheelShortcut = Self.decode(defaults.string(forKey: Key.openWheelShortcut))
         output = OutputSettings.decode(defaults.string(forKey: Key.output))
+        hiddenWheelFormats = HiddenWheelFormats.decode(defaults.string(forKey: Key.hiddenWheelFormats))
+        showsMenuBarIcon = defaults.object(forKey: Key.showsMenuBarIcon) as? Bool ?? true
     }
 
     /// Stored as JSON, or "off" when the shortcut is turned off.

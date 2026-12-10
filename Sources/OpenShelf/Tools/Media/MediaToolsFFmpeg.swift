@@ -34,22 +34,29 @@ extension MediaTools {
         let start: Double = max(range.start.seconds, 0)
         let length: Double = range.duration.seconds
         let pathExtension: String
-        let streams: [String]
+        var attempts: [[String]] = []
         if let video = probed.video {
             pathExtension = KeepFormat.container(for: url)
             // A cut rarely falls on a keyframe, so the picture is re-encoded to
             // start exactly there; AAC sound is copied.
-            streams = ["-map", "0:V", "-map", "0:a?"] + FFmpegEdits.videoEncoding(for: video, container: KeepFormat.container(for: url)) + FFmpegEdits.audioCopyOrAAC(probed.audio, container: KeepFormat.container(for: url))
+            attempts.append(["-map", "0:V", "-map", "0:a?"] + FFmpegEdits.videoEncoding(for: video, container: pathExtension) + FFmpegEdits.audioCopyOrAAC(probed.audio, container: pathExtension))
         } else {
             guard !probed.audio.isEmpty else { throw MediaToolError.noTracks(url) }
             let sound = soundPlan(url, probed: probed, ffmpeg: ffmpeg)
             pathExtension = sound.container
-            streams = ["-map", "0:a", "-vn"] + probed.audio.enumerated().flatMap { sound.encode($0.offset, $0.element) }
+            // Sound is re-encoded first, so the cut lands exactly on the time
+            // chosen. Lossy sound kept in its own format falls back to a copy,
+            // cut to the nearest packet, when its encoder fails (ffmpeg's own
+            // Vorbis encoder can crash on a cut).
+            attempts.append(["-map", "0:a", "-vn"] + probed.audio.enumerated().flatMap { sound.encode($0.offset, $0.element) })
+            if pathExtension == url.pathExtension.lowercased(), probed.audio.allSatisfy({ KeepFormat.isLossy($0.codec) }) {
+                attempts.append(["-map", "0:a", "-vn", "-c:a", "copy"])
+            }
         }
         let destination = OutputNaming.destination(for: url, suffix: suffix, pathExtension: pathExtension)
         try SaveError.checkWritable(destination)
-        let arguments: [String] = FFmpegEdits.input(url, from: start, length: length) + streams
-        try await FFmpegJob.export(ffmpeg, arguments, to: destination, duration: length, progress: progress)
+        let input = FFmpegEdits.input(url, from: start, length: length)
+        try await FFmpegJob.export(ffmpeg, attempts: attempts.map { input + $0 }, to: destination, duration: length, progress: progress)
         return destination
     }
 
@@ -138,6 +145,17 @@ extension MediaTools {
         let duration: Double = clips.reduce(0) { $0 + $1.duration }
         try await FFmpegJob.export(ffmpeg, arguments, to: destination, duration: duration, progress: progress)
         return destination
+    }
+
+    /// Where re-encoded sound goes and how each track is written: an audio
+    /// file keeps its own format (see `KeepFormat`); a video keeps its container.
+    static func soundPlan(_ url: URL, probed: ProbedMedia, ffmpeg: URL) -> (container: String, encode: @Sendable (Int, ProbedMedia.Audio) -> [String]) {
+        if probed.video != nil {
+            let container = KeepFormat.container(for: url)
+            return (container, { index, track in FFmpegEdits.filteredAudio(container, track: track, index: index) })
+        }
+        let plan = KeepFormat.audio(for: url, track: probed.audio.first, encoders: FFmpegEncoders.available(in: ffmpeg))
+        return (plan.pathExtension, { index, _ in plan.arguments(index: index) })
     }
 }
 
@@ -242,6 +260,22 @@ enum FFmpegEdits {
     /// The `index`th output sound track as AAC at `AudioBitRate`'s rate for `track`.
     static func aac(_ track: ProbedMedia.Audio, index: Int) -> [String] {
         ["-c:a:\(index)", "aac", "-b:a:\(index)", AudioBitRate.argument(for: .aac, source: track.source)]
+    }
+
+    /// The codec for sound re-encoded into a video's `container`: its own,
+    /// when the container holds it, otherwise AAC.
+    static func filteredAudio(_ container: String, track: ProbedMedia.Audio, index: Int) -> [String] {
+        if ["mp4", "m4v", "mov", "mkv", "webm", "avi"].contains(container), KeepFormat.holds(container, audio: track.codec), let encoder = KeepFormat.encoder(forAudioCodec: track.codec) {
+            let rate: [String] = ["aac", "libmp3lame", "ac3", "eac3", "libopus"].contains(encoder) ? ["-b:a:\(index)", "\(track.bitRate ?? AudioBitRate.target(for: .aac, source: track.source))"] : []
+            // ffmpeg's own Vorbis encoder is experimental and stereo only.
+            let vorbis: [String] = encoder == "vorbis" ? ["-strict", "experimental", "-ac:a:\(index)", "2"] : []
+            return ["-c:a:\(index)", encoder] + rate + vorbis
+        }
+        if container == "webm" {
+            // WebM holds only Opus and Vorbis.
+            return ["-c:a:\(index)", "libopus", "-b:a:\(index)", "\(track.bitRate ?? 128_000)"]
+        }
+        return aac(track, index: index)
     }
 
     // MARK: Speed

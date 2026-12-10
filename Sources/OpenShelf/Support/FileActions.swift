@@ -35,14 +35,6 @@ enum FileActions {
         pasteboard.setString(text, forType: .string)
     }
 
-    static func airDrop(_ urls: [URL]) {
-        guard let service = NSSharingService(named: .sendViaAirDrop), service.canPerform(withItems: urls) else {
-            NSSound.beep()
-            return
-        }
-        service.perform(withItems: urls)
-    }
-
     /// Opens the files' folders in iTerm2 when it's installed (a new window at
     /// each folder), otherwise in Terminal.
     static func openInTerminal(_ urls: [URL]) {
@@ -78,24 +70,46 @@ enum FileActions {
 
     /// Where Move and Copy last put files (David, 2026-11-19: "it should remember the last
     /// directory a file was copied or moved to and open on that instead of the current dir").
+    /// Kept as a bookmark, so the folder is found again after it is renamed or moved; a
+    /// plain path saved by earlier builds is still read.
     static let lastFolderKey = "MoveCopyLastFolder"
 
     /// Remembers `folder` for the next Move or Copy, only when a file actually went there.
     static func rememberFolder(_ folder: URL, afterDoing done: Int, defaults: UserDefaults = .standard) {
-        guard done > 0 else { return }
-        defaults.set(folder.path, forKey: lastFolderKey)
+        guard done > 0, let bookmark = try? folder.bookmarkData() else { return }
+        defaults.set(bookmark, forKey: lastFolderKey)
+    }
+
+    /// The folder Move or Copy last put files in, while it is still a folder outside
+    /// the Trash on a mounted disk. Resolving never mounts a disk or shows UI.
+    static func lastFolder(defaults: UserDefaults = .standard) -> URL? {
+        var folder: URL
+        var isStale = false
+        if let bookmark = defaults.data(forKey: lastFolderKey) {
+            guard let resolved = try? URL(
+                resolvingBookmarkData: bookmark,
+                options: [.withoutUI, .withoutMounting],
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            ) else { return nil }
+            folder = resolved
+        } else if let path = defaults.string(forKey: lastFolderKey) {
+            folder = URL(fileURLWithPath: path, isDirectory: true)
+        } else {
+            return nil
+        }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue,
+              !folder.standardizedFileURL.pathComponents.contains(where: { $0 == ".Trash" || $0 == ".Trashes" })
+        else { return nil }
+        if isStale { rememberFolder(folder, afterDoing: 1, defaults: defaults) }
+        return folder
     }
 
     /// Where the picker opens: the last folder Move or Copy used, while it is still a folder
-    /// (not deleted, its disk mounted); otherwise the first file's folder.
+    /// (not deleted, not in the Trash, its disk mounted); otherwise the first file's folder.
     static func startingFolder(for urls: [URL], defaults: UserDefaults = .standard) -> URL? {
-        if let path = defaults.string(forKey: lastFolderKey) {
-            var isDirectory: ObjCBool = false
-            if FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue {
-                return URL(fileURLWithPath: path, isDirectory: true)
-            }
-        }
-        return urls.first?.deletingLastPathComponent()
+        lastFolder(defaults: defaults) ?? urls.first?.deletingLastPathComponent()
     }
 
     enum Transfer: Sendable {
@@ -136,11 +150,18 @@ enum FileActions {
         trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
     ) -> (done: [URL], skipped: Int, failures: [String], moves: [URL: URL]) {
         let fileManager = FileManager.default
-        func isAlreadyThere(_ url: URL) -> Bool {
-            url.deletingLastPathComponent().standardizedFileURL.path == destination.standardizedFileURL.path
-        }
+        func resolvedPath(_ url: URL) -> String { url.standardizedFileURL.resolvingSymlinksInPath().path }
+        let destinationPath = resolvedPath(destination)
+        func isAlreadyThere(_ url: URL) -> Bool { resolvedPath(url.deletingLastPathComponent()) == destinationPath }
         func numbered(_ url: URL) -> URL {
-            OutputNaming.uniqueURL(in: destination, baseName: url.deletingPathExtension().lastPathComponent, pathExtension: url.pathExtension.isEmpty ? nil : url.pathExtension)
+            // An existing item keeps a hidden name hidden (".env 2") and stays in
+            // the folder chosen, wherever new results would be redirected.
+            OutputNaming.uniqueURL(
+                in: destination,
+                baseName: url.deletingPathExtension().lastPathComponent,
+                pathExtension: url.pathExtension.isEmpty ? nil : url.pathExtension,
+                keepsLeadingDots: true
+            )
         }
         let clashes = urls.filter { !isAlreadyThere($0) && fileManager.fileExists(atPath: destination.appendingPathComponent($0.lastPathComponent).path) }.count
 
@@ -174,6 +195,11 @@ enum FileActions {
                     case .keepBoth:
                         target = numbered(url)
                     case .overwrite:
+                        // Trashing a folder that holds the item would take the item with it.
+                        guard !resolvedPath(url).hasPrefix(resolvedPath(target) + "/") else {
+                            failures.append("\(url.lastPathComponent): it’s inside the item it would replace")
+                            continue
+                        }
                         try trash(target)
                     }
                 }
@@ -199,7 +225,7 @@ enum FileActions {
         alert.messageText = "“\(name)” already exists in “\(destination.lastPathComponent)”."
         alert.informativeText = "Overwrite moves the existing one to the Trash. Keep Both gives the new one a number."
         alert.addButton(withTitle: "Keep Both")
-        alert.addButton(withTitle: "Overwrite")
+        alert.addButton(withTitle: "Overwrite").hasDestructiveAction = true
         let cancel = alert.addButton(withTitle: "Cancel")
         cancel.keyEquivalent = "\u{1b}"
         if offersApplyToAll {
@@ -213,7 +239,7 @@ enum FileActions {
         case .alertSecondButtonReturn: .overwrite
         default: .skip
         }
-        return ConflictDecision(choice: choice, applyToAll: alert.suppressionButton?.state == .on)
+        return ConflictDecision(choice: choice, applyToAll: offersApplyToAll && alert.suppressionButton?.state == .on)
     }
 
     /// Move's and Copy's folder picker, starting in the last folder they used.
