@@ -12,6 +12,15 @@ struct KeyCombo: Equatable, Codable, Sendable {
     var keyName: String
 
     static let defaultOpenWheel = KeyCombo(keyCode: UInt32(kVK_Space), modifiers: [.control, .option], keyName: "Space")
+    /// Brings a shelf to the pointer during a file drag. Not ⌥⌘S: Safari's History ›
+    /// Return to Search Results. No ⌥⌘G in Finder's, Mail's or Safari's menus, and no
+    /// default wheel trigger is ⌥, ⌘ or ⌥⌘, which holding it passes through.
+    static let defaultSummonShelf = KeyCombo(keyCode: UInt32(kVK_ANSI_G), modifiers: [.option, .command], keyName: "G")
+
+    /// The same key and modifiers, whatever the key was called when recorded.
+    func sameKeys(as other: KeyCombo) -> Bool {
+        keyCode == other.keyCode && modifiers == other.modifiers
+    }
 
     init(keyCode: UInt32, modifiers: NSEvent.ModifierFlags, keyName: String) {
         self.keyCode = keyCode

@@ -59,7 +59,7 @@ the file on a wedge and it's done, saved right next to the original.
   audio tag editing (title, artist, album, cover art) for MP3, M4A and FLAC.
 - **Actions and shelves:** Copy to a folder with a name-clash dialog, Move and Copy that
   open on the last folder used, Copy Name, Open in iTerm2, Hide Shelves, ⌘-number wedges,
-  and the wheel on selected shelf items.
+  the wheel on selected shelf items, and ⌥⌘G mid-drag for an empty shelf under the pointer.
 - **Mail helpers** (not yet proven on real Mail): ⌃⌥S snoozes with Mail's own Remind Me,
   ⌘↩ always sends and ⇧⌘↩ sends and archives, ⌃⌥M files to a mailbox by typing part of
   its name (↑ ↓ or ⌃N ⌃P to choose), ⌃⌥K copies a link to the message, ⌃⌥U unsubscribes and blocks through Mail's own

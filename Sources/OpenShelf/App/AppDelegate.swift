@@ -66,6 +66,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dragMonitor.onArrowsBlocked = { [weak self] in
             self?.wheel.showHint("Let go of ⌃ or ⌘, then use the arrow keys")
         }
+        dragMonitor.onSummonShelf = { [weak self] location in
+            self?.shelves.summonShelf(near: location)
+        }
         dragMonitor.onConfirm = { [weak self] urls in
             self?.wheel.confirmHighlighted(with: urls) ?? false
         }

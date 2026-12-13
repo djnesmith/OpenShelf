@@ -13,6 +13,7 @@ final class Preferences {
         static let hidesDockedShelves = "hidesDockedShelves"
         static let addsConversionResultsToShelf = "addsConversionResultsToShelf"
         static let openWheelShortcut = "openWheelShortcut"
+        static let summonShelfShortcut = "summonShelfShortcut"
         static let showsCommandLineTools = "showsCommandLineTools"
         static let output = "outputSettings"
         static let showsMenuBarIcon = "showsMenuBarIcon"
@@ -63,6 +64,11 @@ final class Preferences {
         didSet { defaults.set(Self.encode(openWheelShortcut), forKey: Key.openWheelShortcut) }
     }
 
+    /// The keys that bring a shelf to the pointer during a file drag; nil is off.
+    var summonShelfShortcut: KeyCombo? {
+        didSet { defaults.set(Self.encode(summonShelfShortcut), forKey: Key.summonShelfShortcut) }
+    }
+
     /// Show OpenShelf's icon in the menu bar. With it hidden, Settings is
     /// reached by opening OpenShelf again from Finder or Spotlight.
     var showsMenuBarIcon: Bool {
@@ -94,6 +100,7 @@ final class Preferences {
         showsCommandLineTools = defaults.bool(forKey: Key.showsCommandLineTools)
         addsConversionResultsToShelf = defaults.object(forKey: Key.addsConversionResultsToShelf) as? Bool ?? true
         openWheelShortcut = Self.decode(defaults.string(forKey: Key.openWheelShortcut))
+        summonShelfShortcut = Self.decode(defaults.string(forKey: Key.summonShelfShortcut), default: .defaultSummonShelf)
         output = OutputSettings.decode(defaults.string(forKey: Key.output))
         hiddenWheelFormats = HiddenWheelFormats.decode(defaults.string(forKey: Key.hiddenWheelFormats))
         showsMenuBarIcon = defaults.object(forKey: Key.showsMenuBarIcon) as? Bool ?? true
@@ -106,11 +113,11 @@ final class Preferences {
     }
 
     /// Nothing stored (or something unreadable) means the default shortcut.
-    nonisolated static func decode(_ stored: String?) -> KeyCombo? {
-        guard let stored else { return .defaultOpenWheel }
+    nonisolated static func decode(_ stored: String?, default fallback: KeyCombo = .defaultOpenWheel) -> KeyCombo? {
+        guard let stored else { return fallback }
         guard stored != "off" else { return nil }
         guard let combo = try? JSONDecoder().decode(KeyCombo.self, from: Data(stored.utf8)), combo.isValid else {
-            return .defaultOpenWheel
+            return fallback
         }
         return combo
     }

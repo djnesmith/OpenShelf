@@ -69,17 +69,24 @@ struct WheelsSettingsPane: View {
                 ForEach(WheelKind.allCases, id: \.self) { kind in
                     TriggerRow(kind: kind, preferences: preferences)
                 }
+                LabeledContent("Bring a shelf to the pointer") {
+                    ShortcutRecorder(combo: $preferences.summonShelfShortcut, defaultCombo: .defaultSummonShelf, hotKey: nil,
+                                     conflict: { SummonKey.conflict($0, openWheel: preferences.openWheelShortcut) })
+                }
             } header: {
                 Text("While dragging")
             } footer: {
-                Text("Start dragging any file, then tap the keys to open a wheel. Drop on a wedge to run it, or press Esc to cancel.")
+                Text("Start dragging any file, then tap the keys to open a wheel. Drop on a wedge to run it, or press Esc to cancel. The shelf shortcut opens an empty shelf under the pointer: let go of the keys, then drop on it. The app you drag from also gets the key.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
             Section {
                 LabeledContent("Open a wheel for selected files") {
-                    ShortcutRecorder(combo: $preferences.openWheelShortcut)
+                    ShortcutRecorder(combo: $preferences.openWheelShortcut, conflict: { candidate in
+                        preferences.summonShelfShortcut.map { candidate.sameKeys(as: $0) } == true
+                            ? "OpenShelf uses that to bring a shelf to the pointer." : nil
+                    })
                 }
             } header: {
                 Text("Without dragging")
@@ -464,9 +471,14 @@ private struct TriggerPicker: View {
     }
 }
 
-/// Records a global shortcut: click, then press a key with ⌃, ⌥ or ⌘.
+/// Records a global shortcut: click, then press a key with ⌃, ⌥ or ⌘. `hotKey` is the
+/// registered shortcut it pauses and re-registers; nil for keys read only during a drag.
 private struct ShortcutRecorder: View {
     @Binding var combo: KeyCombo?
+    var defaultCombo: KeyCombo = .defaultOpenWheel
+    var hotKey: GlobalHotKey? = .shared
+    /// Why a recorded shortcut can't be used, or nil when it can.
+    var conflict: (KeyCombo) -> String? = { _ in nil }
     @State private var isRecording = false
     @State private var monitor: Any?
     @State private var problem: String?
@@ -479,8 +491,8 @@ private struct ShortcutRecorder: View {
                 }
                 .help("Click, then press a key together with ⌃, ⌥ or ⌘. Esc cancels.")
                 .accessibilityLabel(isRecording ? "Recording shortcut" : "Shortcut \(combo?.displayString ?? "off")")
-                if combo != .defaultOpenWheel {
-                    Button("Default") { apply(.defaultOpenWheel) }
+                if combo != defaultCombo {
+                    Button("Default") { apply(defaultCombo) }
                 }
                 if combo != nil {
                     Button("Turn Off") { apply(nil) }
@@ -499,7 +511,7 @@ private struct ShortcutRecorder: View {
         problem = nil
         isRecording = true
         // Pause the live shortcut so pressing it here records it instead.
-        GlobalHotKey.shared.register(nil)
+        hotKey?.register(nil)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             MainActor.assumeIsolated {
                 if Int(event.keyCode) == kVK_Escape {
@@ -507,7 +519,9 @@ private struct ShortcutRecorder: View {
                     return
                 }
                 let candidate = KeyCombo(event: event)
-                if candidate.isValid {
+                if candidate.isValid, let reason = conflict(candidate) {
+                    problem = reason
+                } else if candidate.isValid {
                     apply(candidate)
                     stopRecording()
                 } else {
@@ -524,13 +538,16 @@ private struct ShortcutRecorder: View {
         }
         monitor = nil
         isRecording = false
-        if !GlobalHotKey.shared.register(combo) {
+        if let hotKey, !hotKey.register(combo) {
             problem = "Another app already uses that shortcut."
         }
     }
 
     private func apply(_ newCombo: KeyCombo?) {
         combo = newCombo
-        problem = GlobalHotKey.shared.register(newCombo) ? nil : "Another app already uses that shortcut."
+        problem = nil
+        if let hotKey, !hotKey.register(newCombo) {
+            problem = "Another app already uses that shortcut."
+        }
     }
 }

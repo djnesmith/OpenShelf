@@ -102,6 +102,11 @@ Size: **S** = a tool or action on an existing wheel. **M** = a new wheel, drop t
 **A5. Text History shelf** (S)
 - The originals of recent text transforms show as text items you can drag back (see B6).
 
+**A6. Bring a shelf to the pointer mid-drag** (S) — built 2026-12-13 (FORK-FEATURES #73)
+- While dragging files, ⌥⌘G (changeable in Settings → Wheels) opens an empty shelf under
+  the pointer to drop on. Pressing again moves it; shelves holding files stay put.
+- Read from the key state the drag watcher already polls. Permissions: none.
+
 ### B. Selected text with the hotkey
 
 **B1. Selected text becomes a file** (M, the core plumbing) — built

@@ -33,6 +33,8 @@ final class DragMonitor {
     /// Returns whether something ran; if so, the rest of the drag is ignored.
     /// Turning a paged wheel's page doesn't count, so the drag carries on.
     var onConfirm: (([URL]) -> Bool)?
+    /// Called with the pointer location when the summon-shelf keys are pressed during a file drag.
+    var onSummonShelf: ((NSPoint) -> Void)?
 
     private let preferences: Preferences
     private let dragPasteboard = NSPasteboard(name: .drag)
@@ -65,6 +67,7 @@ final class DragMonitor {
     /// Wheel keys that arrived as events since the last reading, so a press
     /// counts even if it was let go before the next poll looked.
     private var keysPressedSinceLastPoll: Set<Int> = []
+    private var summonKey = SummonKey()
 
     /// Arrows, Return, Enter and Esc: the keys that drive an open wheel.
     private static let wheelKeyCodes: Set<Int> = [
@@ -209,6 +212,13 @@ final class DragMonitor {
             return true
         }
         guard !didConfirm else { return true }
+
+        // Read like the wheel's keys: the global key state, no permission needed.
+        let summon = preferences.summonShelfShortcut
+        if summonKey.update(combo: summon, keyDown: summon.map { isKeyDown(Int($0.keyCode)) } ?? false, modifiers: NSEvent.modifierFlags) {
+            onSummonShelf?(NSEvent.mouseLocation)
+        }
+
         if activeWheel != nil {
             pollWheelKeys()
             guard !didConfirm else { return true }
@@ -295,5 +305,30 @@ final class DragMonitor {
         didConfirm = false
         ownsWheelKeys = false
         keysPressedSinceLastPoll = []
+        summonKey = SummonKey()
+    }
+}
+
+/// The summon-shelf keys, read once per poll: true once per press, when the key goes
+/// down with exactly the combo's modifiers. Holding it does nothing more.
+struct SummonKey {
+    private var wasDown = false
+
+    mutating func update(combo: KeyCombo?, keyDown: Bool, modifiers: NSEvent.ModifierFlags) -> Bool {
+        let down = combo.map { keyDown && modifiers.intersection(TriggerKey.relevantFlags) == $0.modifiers } ?? false
+        defer { wasDown = down }
+        return down && !wasDown
+    }
+
+    /// Why `candidate` can't be the summon keys: another OpenShelf shortcut has them.
+    @MainActor static func conflict(_ candidate: KeyCombo, openWheel: KeyCombo?) -> String? {
+        let taken: [(KeyCombo?, String)] = [
+            (openWheel, "the wheel shortcut"), (SnippetWheel.shortcut, "the Snippets wheel"),
+            (MailHelpers.defaultPromptShortcut, "Mail's Remind Me"), (MailHelpers.moveShortcut, "Mail's Move"),
+            (MailHelpers.linkShortcut, "Mail's Copy Link"), (MailUnsubscribe.shortcut, "Mail's Unsubscribe"),
+            (MailSend.sendShortcut, "Mail's Send"), (MailSend.sendAndArchiveShortcut, "Mail's Send and Archive"),
+        ]
+        guard let name = taken.first(where: { $0.0.map { candidate.sameKeys(as: $0) } ?? false })?.1 else { return nil }
+        return "OpenShelf uses that for \(name)."
     }
 }

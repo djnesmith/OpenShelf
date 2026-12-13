@@ -86,6 +86,17 @@ final class ShelfManager {
         return makeShelf(with: urls, near: location)
     }
 
+    /// A new empty shelf centered on `location`, for a drop mid-drag (the summon-shelf keys).
+    /// An empty shelf that never held anything is closed first, so pressing again moves it
+    /// rather than stacking empty shelves. Shelves holding files stay where they are.
+    @discardableResult
+    func summonShelf(near location: NSPoint) -> Shelf {
+        for controller in controllers where controller.shelf.items.isEmpty && !controller.shelf.hasHadItems {
+            controller.dismiss()
+        }
+        return newShelf(near: location)
+    }
+
     /// Opens a shelf without changing whether shelves are hidden: while they
     /// are, it joins them out of sight.
     private func makeShelf(with urls: [URL], near location: NSPoint) -> Shelf {
