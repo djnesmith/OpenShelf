@@ -61,4 +61,49 @@ struct CaseTransformsTests {
         #expect(C.pascal("---") == "---")
         #expect(C.camel("HTTPServer") == "httpServer")
     }
+
+    @Test(arguments: [
+        ("Crème Brûlée Recipe", "creme-brulee-recipe"),
+        ("  Hello, World!  ", "hello-world"),
+        ("Don't Stop Me Now", "dont-stop-me-now"),
+        ("Straße & Æsir — Øresund", "strasse-aesir-oresund"),
+        ("I ❤️ Swift 🚀 6.0", "i-swift-6-0"),
+        ("Привет мир", "privet-mir"),
+        ("already-a-slug", "already-a-slug"),
+        ("snake_case_Name", "snake-case-name"),
+        ("Don’t Panic", "dont-panic"),
+        // Line by line, as the other code cases: line breaks and a final newline stay.
+        ("First Line!\r\nSecond — Line\r\n", "first-line\r\nsecond-line\r\n"),
+        ("tab\tseparated\n\n🎉\nend", "tab-separated\n\n\nend"),
+    ])
+    func slug(text: String, expected: String) {
+        #expect(CaseTransforms.slug(text) == expected)
+    }
+
+    /// Only emoji, only symbols, or nothing at all leaves no slug, and the tool changes nothing.
+    @Test(arguments: ["🍮🎉", "!!! ---", "", "   ", "\n🎉\n"])
+    func slugOfNothing(text: String) {
+        #expect(CaseTransforms.slug(text) == nil)
+        #expect(TextTool.slug.apply(to: text) == text)
+    }
+
+    /// Very long lines slug in about linear time. ICU's Any-Latin on a whole line of
+    /// accented Latin took 2 s at 600 KB and 35 s at 2.6 MB, measured. Alone this takes
+    /// about 1.6 s; the bound is loose because the full suite runs in parallel.
+    @Test(.timeLimit(.minutes(1))) func longLinesStayQuick() {
+        let started = ContinuousClock.now
+        let words = CaseTransforms.slug(String(repeating: "Crème Brûlée ", count: 150_000))  // 2.3 MB, one line
+        let oneWord = CaseTransforms.slug(String(repeating: "é", count: 1_000_000))  // 2 MB, no spaces
+        #expect(ContinuousClock.now - started < .seconds(20))
+        #expect(words?.hasPrefix("creme-brulee-creme-brulee") == true)
+        #expect(words?.contains("--") == false)
+        // A long word is cut into pieces for ICU, and stays one word.
+        #expect(oneWord == String(repeating: "e", count: 1_000_000))
+        #expect(CaseTransforms.slug(String(repeating: "д", count: 1_000)) == String(repeating: "d", count: 1_000))
+    }
+
+    @Test func slugIsOnTheCodeCaseWheel() {
+        #expect(TextGroup.codeCase.wedges.last == .tool(.slug))
+        #expect(TextTool.slug.apply(to: String(repeating: "Ünïcode Text ", count: 20_000))?.hasPrefix("unicode-text-unicode") == true)
+    }
 }

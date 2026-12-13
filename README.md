@@ -34,7 +34,8 @@ the file on a wedge and it's done, saved right next to the original.
 [FORK-FEATURES.md](FORK-FEATURES.md); planned work is in [ROADMAP.md](ROADMAP.md).
 
 - **Text wheel:** select text anywhere (or copy it) and press ⌃⌥Space for tools on it: fix,
-  case, lines, format, code (encode, decode, JWT, generate), extract, count and hash, with
+  case (with slug), lines, format, code (encode, decode that says why it can't, JWT, generate),
+  extract, count and hash, with
   search on the wheel, your last tools first and your own first page, and a live preview
   beside it of what the hovered tool would do.
   Password fields are refused.

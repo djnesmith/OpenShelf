@@ -86,6 +86,33 @@ enum CaseTransforms {
         identifier(text) { $0.map { $0.uppercased() }.joined(separator: "_") }
     }
 
+    /// For a URL or file name, line by line like the other code cases: other scripts
+    /// spelled in Latin letters, accents taken off ("Crème" → "creme", "ß" → "ss"), lower
+    /// case, apostrophes dropped, and every other run of symbols, emoji or spaces one
+    /// hyphen. Nil when no line has anything left.
+    static func slug(_ text: String) -> String? {
+        let lines = LineText(text)
+        let slugs = lines.lines.map(slugLine)
+        guard slugs.contains(where: { !$0.isEmpty }) else { return nil }
+        return lines.with(slugs)
+    }
+
+    private static func slugLine(_ line: String) -> String {
+        let ascii = latinASCII(line)
+        var result = ""
+        var pendingHyphen = false
+        for scalar in ascii.lowercased().unicodeScalars where scalar != "'" {
+            if scalar.isASCII, CharacterSet.alphanumerics.contains(scalar) {
+                if pendingHyphen, !result.isEmpty { result += "-" }
+                pendingHyphen = false
+                result.unicodeScalars.append(scalar)
+            } else {
+                pendingHyphen = true
+            }
+        }
+        return result
+    }
+
     /// The words of an identifier or a phrase: split at anything that isn't
     /// a letter or digit, at a lower-to-upper change ("fooBar"), after a
     /// digit before a capital ("v2Update"), and before the last capital of
@@ -128,6 +155,27 @@ enum CaseTransforms {
             let trailing = line.reversed().prefix { $0 == " " || $0 == "\t" }
             return indent + build(words) + String(trailing.reversed())
         })
+    }
+
+    /// Other scripts in Latin letters, then accents off. ICU's Any-Latin slows down with
+    /// the length of what it is given, faster than linearly, so it gets a word (or 200
+    /// characters of one) at a time, and plain ASCII is passed over.
+    private static func latinASCII(_ line: String) -> String {
+        var result = ""
+        var chunk = ""
+        var length = 0
+        func flush() {
+            result += chunk.allSatisfy(\.isASCII) ? chunk : chunk.applyingTransform(StringTransform("Any-Latin; Latin-ASCII"), reverse: false) ?? chunk
+            chunk = ""
+            length = 0
+        }
+        for character in line {
+            chunk.append(character)
+            length += 1
+            if character.isWhitespace || length >= 200 { flush() }
+        }
+        flush()
+        return result
     }
 
     private static func isApostrophe(_ character: Character) -> Bool {

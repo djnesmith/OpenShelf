@@ -257,6 +257,18 @@ final class SelectedTextController {
             report(tool, on: session)
             return
         }
+        switch tool.decodeOutcome(session.text) {
+        case .failure(let problem):
+            let title = session.text.allSatisfy(\.isWhitespace) ? "Nothing to decode" : "Not \(tool.title)"
+            ToastController.shared.show(Toast(systemImage: "exclamationmark.triangle", title: title, subtitle: problem.reason), for: .seconds(4))
+            self.session = nil
+            return
+        case .success(let result):
+            await deliver(result, done: done, fileExtension: "txt", modifiers: modifiers)
+            return
+        case nil:
+            break
+        }
         if let result = tool.apply(to: session.text) {
             await deliver(result, done: done, fileExtension: "txt", modifiers: modifiers)
             return
@@ -290,8 +302,11 @@ final class SelectedTextController {
     /// shows a toast. None of them changes the text.
     private func report(_ tool: TextTool, on session: Session) {
         if tool == .jwt {
-            guard let decoded = CodeTransforms.readJWT(session.text) else {
-                ToastController.shared.show(Toast(systemImage: "key.horizontal", title: "Not a JWT", subtitle: "Expected three base64url parts with dots between"))
+            let decoded: String
+            switch CodeTransforms.readJWTChecked(session.text) {
+            case .success(let text): decoded = text
+            case .failure(let problem):
+                ToastController.shared.show(Toast(systemImage: "key.horizontal", title: "Not a JWT", subtitle: problem.reason), for: .seconds(4))
                 self.session = nil
                 return
             }

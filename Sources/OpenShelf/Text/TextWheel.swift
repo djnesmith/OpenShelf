@@ -40,6 +40,7 @@ enum TextTool: CaseIterable, Hashable, Sendable {
     case snakeCase
     case kebabCase
     case constantCase
+    case slug
     // Fix
     case plainText
     case stripTracking
@@ -100,6 +101,7 @@ enum TextTool: CaseIterable, Hashable, Sendable {
         case .snakeCase: "snake_case"
         case .kebabCase: "kebab-case"
         case .constantCase: "CONSTANT_CASE"
+        case .slug: "slug"
         case .plainText: "Plain Text"
         case .stripTracking: "Strip Tracking"
         case .fixEncoding: "Fix Encoding"
@@ -170,6 +172,7 @@ enum TextTool: CaseIterable, Hashable, Sendable {
         case .titleCase: "textformat"
         case .sentenceCase: "text.alignleft"
         case .camelCase, .pascalCase, .snakeCase, .kebabCase, .constantCase: "chevron.left.forwardslash.chevron.right"
+        case .slug: "textformat.abc"
         case .plainText: "doc.plaintext"
         case .stripTracking: "link"
         case .fixEncoding: "character"
@@ -228,6 +231,12 @@ enum TextTool: CaseIterable, Hashable, Sendable {
         }
     }
 
+    /// A Decode tool's result or why it can't read `text`, from one decode; nil for other tools.
+    func decodeOutcome(_ text: String) -> Result<String, CodeTransforms.DecodeProblem>? {
+        guard let (format, encodes) = codeFormat, !encodes else { return nil }
+        return CodeTransforms.decodeChecked(text, from: format)
+    }
+
     /// The digest a hash tool takes.
     var digest: TextInfo.Digest? {
         switch self {
@@ -276,6 +285,8 @@ enum TextTool: CaseIterable, Hashable, Sendable {
         case .snakeCase: CaseTransforms.snake(text)
         case .kebabCase: CaseTransforms.kebab(text)
         case .constantCase: CaseTransforms.constant(text)
+        // Nothing left (only emoji, say) changes nothing.
+        case .slug: CaseTransforms.slug(text) ?? text
         case .plainText: FixTransforms.plainText(text)
         case .stripTracking: FixTransforms.stripTracking(text)
         case .fixEncoding: FixTransforms.fixEncoding(text)
@@ -422,7 +433,7 @@ enum TextGroup: CaseIterable, Hashable, Sendable {
         case .joinSplit: [.tool(.joinWithCommas), .tool(.joinWithSpaces), .tool(.splitAtCommas), .tool(.splitAtSpaces)]
         case .lists: [.tool(.numberLines), .tool(.markdownList), .tool(.markdownTable), .tool(.quoteLines), .tool(.unquoteLines), .tool(.addCommas)]
         case .textCase: [.tool(.upperCase), .tool(.lowerCase), .tool(.titleCase), .tool(.sentenceCase), .open(.codeCase)]
-        case .codeCase: [.tool(.camelCase), .tool(.pascalCase), .tool(.snakeCase), .tool(.kebabCase), .tool(.constantCase)]
+        case .codeCase: [.tool(.camelCase), .tool(.pascalCase), .tool(.snakeCase), .tool(.kebabCase), .tool(.constantCase), .tool(.slug)]
         case .indentation: [.tool(.dedent), .tool(.indent), .tool(.outdent), .tool(.tabsSpaces)]
         }
     }
@@ -484,6 +495,7 @@ extension TextCommand {
             case .stripANSI: "Stripped colour codes"
             case .encodeURL, .encodeBase64, .encodeHTML, .encodeJSON, .encodeHex, .encodeUnicode: "Encoded as \(tool.title)"
             case .decodeURL, .decodeBase64, .decodeHTML, .decodeJSON, .decodeHex, .decodeUnicode: "Decoded \(tool.title)"
+            case .slug: "Made a slug"
             case .uuid: "Made a UUID"
             case .timestamp: "Made a timestamp"
             case .loremIpsum: "Made placeholder text"

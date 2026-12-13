@@ -1,8 +1,8 @@
 import Foundation
 
 /// The Code ▸ tools: encode and decode, read a JWT, generate. Pure Swift.
-/// A decode that can't read the text returns it unchanged, which the wheel
-/// reports as "Nothing to change".
+/// A decode that can't read the text returns it unchanged; `decodeChecked`
+/// says why, for the wheel to show.
 enum CodeTransforms {
     enum Format: CaseIterable {
         case url, base64, html, jsonString, hex, unicode
@@ -41,28 +41,67 @@ enum CodeTransforms {
     }
 
     static func decode(_ text: String, from format: Format) -> String {
+        (try? decodeChecked(text, from: format).get()) ?? text
+    }
+
+    /// Why a decode couldn't read the text, said to the user.
+    struct DecodeProblem: Error, Equatable {
+        var reason: String
+    }
+
+    /// The decoded text, or why it can't be decoded.
+    static func decodeChecked(_ text: String, from format: Format) -> Result<String, DecodeProblem> {
+        if text.allSatisfy(\.isWhitespace) { return .failure(DecodeProblem(reason: "There's no text to decode")) }
         switch format {
         case .url:
-            return text.removingPercentEncoding ?? text
+            guard let decoded = text.removingPercentEncoding else {
+                return .failure(DecodeProblem(reason: "A % isn't followed by two hex digits, or the bytes aren't UTF-8 text"))
+            }
+            return .success(decoded)
         case .base64:
-            return base64Data(text).flatMap { String(data: $0, encoding: .utf8) } ?? text
+            guard let data = base64Data(text) else {
+                let alphabet = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/-_=")
+                let usesAlphabet = text.unicodeScalars.allSatisfy { alphabet.contains($0) || CharacterSet.whitespacesAndNewlines.contains($0) }
+                return .failure(DecodeProblem(reason: usesAlphabet
+                    ? "Its length or = padding isn't right for Base64"
+                    : "Base64 uses only A–Z, a–z, 0–9, + / - _ and = padding"))
+            }
+            guard let decoded = String(data: data, encoding: .utf8) else {
+                return .failure(DecodeProblem(reason: "It decodes to bytes that aren't UTF-8 text"))
+            }
+            return .success(decoded)
         case .html:
-            return FixTransforms.decodeEntities(text)
+            return .success(FixTransforms.decodeEntities(text))
         case .jsonString:
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             let quoted = trimmed.hasPrefix("\"") && trimmed.hasSuffix("\"") && trimmed.count >= 2 ? trimmed : "\"" + trimmed + "\""
-            return (try? JSONDecoder().decode(String.self, from: Data(quoted.utf8))) ?? text
+            guard let decoded = try? JSONDecoder().decode(String.self, from: Data(quoted.utf8)) else {
+                return .failure(DecodeProblem(reason: "Not a JSON string: check for a stray quote or backslash"))
+            }
+            return .success(decoded)
         case .hex:
             var digits = text.replacingOccurrences(of: "0x", with: "").filter { !$0.isWhitespace && $0 != ":" && $0 != "," }
-            guard digits.count % 2 == 0, digits.allSatisfy(\.isHexDigit) else { return text }
+            // ASCII only: full-width "０" is a hex digit to Swift but not to UInt8(_:radix:).
+            guard digits.allSatisfy({ $0.isASCII && $0.isHexDigit }) else {
+                return .failure(DecodeProblem(reason: "Hex uses only 0–9 and a–f"))
+            }
+            guard !digits.isEmpty else {
+                return .failure(DecodeProblem(reason: "There are no hex digits"))
+            }
+            guard digits.count % 2 == 0 else {
+                return .failure(DecodeProblem(reason: "Hex needs two digits a byte; there's one too many or too few"))
+            }
             var bytes: [UInt8] = []
             while !digits.isEmpty {
                 bytes.append(UInt8(digits.prefix(2), radix: 16)!)
                 digits.removeFirst(2)
             }
-            return String(bytes: bytes, encoding: .utf8) ?? text
+            guard let decoded = String(bytes: bytes, encoding: .utf8) else {
+                return .failure(DecodeProblem(reason: "The bytes aren't UTF-8 text"))
+            }
+            return .success(decoded)
         case .unicode:
-            return decodeUnicodeEscapes(text)
+            return .success(decodeUnicodeEscapes(text))
         }
     }
 
@@ -98,17 +137,27 @@ enum CodeTransforms {
     /// A JWT's header and payload as indented JSON, a blank line between.
     /// The signature is not checked. Nil when the text isn't a JWT.
     static func readJWT(_ text: String) -> String? {
+        try? readJWTChecked(text).get()
+    }
+
+    /// The header and payload, or why the text isn't a JWT that can be read.
+    static func readJWTChecked(_ text: String) -> Result<String, DecodeProblem> {
         // As copied from a request header: "Bearer eyJ…", maybe in quotes.
         var token = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'")))
         if token.lowercased().hasPrefix("bearer ") { token = String(token.dropFirst(7)).trimmingCharacters(in: .whitespaces) }
         let parts = token.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 3 else { return nil }
-        let decoded = parts.prefix(2).compactMap { part -> String? in
-            guard let data = base64Data(String(part)), let object = try? JSONSerialization.jsonObject(with: data),
-                  let pretty = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) else { return nil }
-            return String(data: pretty, encoding: .utf8)
+        guard parts.count == 3 else {
+            return .failure(DecodeProblem(reason: "A JWT is three base64url parts with dots between; this has \(parts.count)"))
         }
-        return decoded.count == 2 ? decoded.joined(separator: "\n\n") : nil
+        var decoded: [String] = []
+        for (part, name) in zip(parts.prefix(2), ["header", "payload"]) {
+            guard let data = base64Data(String(part)) else { return .failure(DecodeProblem(reason: "The \(name) isn't base64url")) }
+            guard let object = try? JSONSerialization.jsonObject(with: data),
+                  let pretty = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
+                  let json = String(data: pretty, encoding: .utf8) else { return .failure(DecodeProblem(reason: "The \(name) isn't JSON")) }
+            decoded.append(json)
+        }
+        return .success(decoded.joined(separator: "\n\n"))
     }
 
     // MARK: - Generate

@@ -26,6 +26,11 @@ enum TextPreview: Equatable {
             case .uuid, .timestamp, .loremIpsum, .password:
                 return tool.apply(to: text).map { .result($0) } ?? .none
             default:
+                switch tool.decodeOutcome(text) {
+                case .failure(let problem): return .note("\(problem.reason).")
+                case .success(let result): return result == text ? .note("Nothing to change.") : .result(result)
+                case nil: break
+                }
                 guard let result = tool.apply(to: text) else { return .none }
                 return result == text ? .note("Nothing to change.") : .result(result)
             }

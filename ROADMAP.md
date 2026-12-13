@@ -320,7 +320,7 @@ item on a shelf.
 
 | Group | Tools |
 |---|---|
-| Case | UPPER, lower, Title Case, Sentence case, camelCase, PascalCase, snake_case, kebab-case, CONSTANT_CASE |
+| Case | UPPER, lower, Title Case, Sentence case, camelCase, PascalCase, snake_case, kebab-case, CONSTANT_CASE, slug (built 2026-12-13, FORK-FEATURES #70) |
 | Lines | sort (A-Z, natural, by length), reverse, remove duplicates, remove blank lines, number, shuffle, join with a separator, split on a delimiter, add a prefix or suffix, quote or unquote, lines → Markdown list, CSV or TSV → Markdown table |
 | Cleanup | HTML to plain text, Markdown to plain text, remove tracking parameters from links (`utm_*`, `fbclid`, `gclid`, `mc_eid`), fix mis-decoded text (Latin-1 read as UTF-8), strip ANSI colour codes |
 | Encode and decode | URL, Base64, HTML entities, JSON string escape, hex, Unicode escapes, JWT (shows header and payload; does not verify) |

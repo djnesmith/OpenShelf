@@ -137,6 +137,7 @@ enum WheelSearch {
         .pascalCase: ["pascal", "upper camel"],
         .snakeCase: ["snake", "underscore"],
         .kebabCase: ["kebab", "dash", "hyphen"],
+        .slug: ["slugify", "url", "permalink", "file name"],
         .constantCase: ["constant", "screaming", "upper snake"],
         .plainText: ["html", "markdown", "strip formatting", "remove tags", "text only"],
         .stripTracking: ["utm", "fbclid", "gclid", "clean link", "url"],
