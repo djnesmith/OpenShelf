@@ -55,6 +55,8 @@ enum TextTool: CaseIterable, Hashable, Sendable {
     case wrapQuotes, wrapParentheses, wrapBrackets, wrapBraces, wrapCodeFence, wrapBlockQuote
     case markdownLink, alignTable, headingUp, headingDown
     case convertDate
+    case convertUnits
+    case localTime
     // Extract
     case extractLinks, extractEmails, extractNumbers, extractPhoneNumbers, extractDates
     // Reports: they say something about the text and leave it as it is.
@@ -62,6 +64,7 @@ enum TextTool: CaseIterable, Hashable, Sendable {
     case md5
     case sha1
     case sha256
+    case cron
 
     var title: String {
         switch self {
@@ -128,6 +131,8 @@ enum TextTool: CaseIterable, Hashable, Sendable {
         case .headingUp: "Heading Up"
         case .headingDown: "Heading Down"
         case .convertDate: "Dates"
+        case .convertUnits: "Units"
+        case .localTime: "Local Time"
         case .extractLinks: "Links"
         case .extractEmails: "Emails"
         case .extractNumbers: "Numbers"
@@ -137,6 +142,7 @@ enum TextTool: CaseIterable, Hashable, Sendable {
         case .md5: "MD5"
         case .sha1: "SHA-1"
         case .sha256: "SHA-256"
+        case .cron: "Cron"
         }
     }
 
@@ -195,6 +201,8 @@ enum TextTool: CaseIterable, Hashable, Sendable {
         case .headingUp: "textformat.size.larger"
         case .headingDown: "textformat.size.smaller"
         case .convertDate: "calendar.badge.clock"
+        case .convertUnits: "scalemass"
+        case .localTime: "globe"
         case .extractLinks: "link"
         case .extractEmails: "at"
         case .extractNumbers: "number"
@@ -202,6 +210,7 @@ enum TextTool: CaseIterable, Hashable, Sendable {
         case .extractDates: "calendar"
         case .count: "sum"
         case .md5, .sha1, .sha256: "number.square"
+        case .cron: "timer"
         }
     }
 
@@ -209,8 +218,8 @@ enum TextTool: CaseIterable, Hashable, Sendable {
     /// Link also needs the clipboard, so the controller runs it.
     var isPureSwift: Bool { ![.reindent, .toMarkdown, .markdownLink].contains(self) && !isReport }
 
-    /// Count, the hashes and JWT say something about the text and don't change it.
-    var isReport: Bool { [.count, .md5, .sha1, .sha256, .jwt].contains(self) }
+    /// Count, the hashes, JWT and Cron say something about the text and don't change it.
+    var isReport: Bool { [.count, .md5, .sha1, .sha256, .jwt, .cron].contains(self) }
 
     /// The format an Encode or Decode tool works in, and which way.
     var codeFormat: (format: CodeTransforms.Format, encodes: Bool)? {
@@ -309,13 +318,16 @@ enum TextTool: CaseIterable, Hashable, Sendable {
         case .headingUp: FormatTransforms.heading(text, up: true)
         case .headingDown: FormatTransforms.heading(text, up: false)
         case .convertDate: FormatTransforms.convertDate(text)
+        // Text that isn't a value with a unit, or a time in a zone, changes nothing.
+        case .convertUnits: UnitValue.parse(text.trimmingCharacters(in: .whitespacesAndNewlines))?.converted ?? text
+        case .localTime: ZonedTime.parse(text.trimmingCharacters(in: .whitespacesAndNewlines))?.converted() ?? text
         case .markdownLink: nil
         case .extractLinks: ExtractTransforms.extract(.links, from: text)
         case .extractEmails: ExtractTransforms.extract(.emails, from: text)
         case .extractNumbers: ExtractTransforms.extract(.numbers, from: text)
         case .extractPhoneNumbers: ExtractTransforms.extract(.phoneNumbers, from: text)
         case .extractDates: ExtractTransforms.extract(.dates, from: text)
-        case .reindent, .toMarkdown, .count, .md5, .sha1, .sha256, .jwt: nil
+        case .reindent, .toMarkdown, .count, .md5, .sha1, .sha256, .jwt, .cron: nil
         }
     }
 
@@ -419,10 +431,10 @@ enum TextGroup: CaseIterable, Hashable, Sendable {
         // More ▸ as David approved it (2026-11-18); Fix, Format, Code and Extract fill up as their tools are built.
         case .more: [.open(.lines), .open(.textCase), .open(.fix), .open(.format), .open(.code), .open(.extract)]
         case .fix: [.tool(.trimLines), .tool(.straightenQuotes), .tool(.plainText), .tool(.stripTracking), .tool(.fixEncoding), .tool(.stripANSI)]
-        case .format: [.open(.indentation), .open(.wrap), .open(.markdown), .tool(.convertDate)]
+        case .format: [.open(.indentation), .open(.wrap), .open(.markdown), .tool(.convertDate), .tool(.convertUnits), .tool(.localTime)]
         case .wrap: [.tool(.wrapQuotes), .tool(.wrapParentheses), .tool(.wrapBrackets), .tool(.wrapBraces), .tool(.wrapCodeFence), .tool(.wrapBlockQuote)]
         case .markdown: [.tool(.markdownLink), .tool(.alignTable), .tool(.headingUp), .tool(.headingDown)]
-        case .code: [.open(.encode), .open(.decode), .open(.hash), .open(.generate), .tool(.jwt)]
+        case .code: [.open(.encode), .open(.decode), .open(.hash), .open(.generate), .tool(.jwt), .tool(.cron)]
         case .encode: [.tool(.encodeURL), .tool(.encodeBase64), .tool(.encodeHTML), .tool(.encodeJSON), .tool(.encodeHex), .tool(.encodeUnicode)]
         case .decode: [.tool(.decodeURL), .tool(.decodeBase64), .tool(.decodeHTML), .tool(.decodeJSON), .tool(.decodeHex), .tool(.decodeUnicode)]
         case .generate: [.tool(.uuid), .tool(.timestamp), .tool(.loremIpsum), .tool(.password)]
@@ -506,9 +518,12 @@ extension TextCommand {
             case .alignTable: "Aligned the table"
             case .headingUp, .headingDown: "Changed headings"
             case .convertDate: "Converted the date"
+            case .convertUnits: "Converted units"
+            case .localTime: "Converted to local time"
             case .extractLinks, .extractEmails, .extractNumbers, .extractPhoneNumbers, .extractDates: "Extracted \(tool.title.lowercased())"
             case .count: "Counted"
             case .md5, .sha1, .sha256: "\(tool.title) copied"
+            case .cron: "Cron"
             }
         case .convert(let format): "Converted to \(format.title)"
         case .undo: "Original"
@@ -526,10 +541,15 @@ struct TextContext: Equatable {
     /// The selection may have an HTML or RTF version for To Markdown to read.
     var hasRichText: Bool
     var canUndo: Bool
+    /// What the text is, as a tool, which goes first (smart actions).
+    var smart: TextTool?
 
-    init(text: String, hasRichText: Bool, canUndo: Bool) {
-        dataFormat = TextSniffer.dataFormat(of: text)
+    /// `detects` is false for the snippets wheel, which has no use for a smart action.
+    init(text: String, hasRichText: Bool, canUndo: Bool, detects: Bool = true) {
+        let format = TextSniffer.dataFormat(of: text)
+        dataFormat = format
         codeExtension = TextSniffer.codeExtension(for: text)
+        smart = detects ? SmartActions.tool(for: text, dataFormat: .some(format)) : nil
         self.hasRichText = hasRichText
         self.canUndo = canUndo
     }
@@ -547,22 +567,26 @@ enum TextWheel {
         return "Copied: \(short)"
     }
 
-    /// The first wheel holds `favorites` (chosen in Settings; Trim and Clean Up when none)
-    /// and the tools `recent`ly used (newest first) in the slots left, so it never pages.
+    /// The first wheel holds the smart action for what the text is (first of all), `favorites`
+    /// (chosen in Settings; Trim and Clean Up when none) and the tools `recent`ly used (newest
+    /// first) in the slots left, so it never pages.
     static func items(for context: TextContext, group: TextGroup? = nil, recent: [TextTool] = [], favorites: [TextTool] = []) -> [WheelItem] {
         switch group {
         case nil:
             var head: [TextCommand] = []
+            if let smart = context.smart { head.append(.tool(smart)) }
             if context.canUndo { head.append(.undo) }
-            var body: [TextCommand] = [.edit] + (favorites.isEmpty ? [.trim, .cleanUp] : Array(favorites.prefix(TextFavorites.limit))).map(TextCommand.tool)
+            let picks: [TextTool] = favorites.isEmpty ? [.trim, .cleanUp] : Array(favorites.prefix(TextFavorites.limit))
+            var body: [TextCommand] = [.edit] + picks.map(TextCommand.tool)
             if context.codeExtension != nil { body.append(.tool(.reindent)) }
             if context.dataFormat != nil { body.append(.open(.convert)) }
             // Formatted prose, not data or code, is what To Markdown is for.
             if context.hasRichText, context.dataFormat == nil, context.codeExtension == nil { body.append(.tool(.toMarkdown)) }
-            body = body.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
-            // Favourites give way so the wheel never pages; the ones left off are still found by search.
+            body = body.reduce(into: []) { if !$0.contains($1), !head.contains($1) { $0.append($1) } }
+            // Favourites (or Trim and Clean Up) give way so the wheel never pages; the ones left
+            // off are still found by search.
             while head.count + body.count + 1 > WheelPaging.slotCount,
-                  let index = body.lastIndex(where: { if case .tool(let tool) = $0 { favorites.contains(tool) } else { false } }) {
+                  let index = body.lastIndex(where: { if case .tool(let tool) = $0 { picks.contains(tool) } else { false } }) {
                 body.remove(at: index)
             }
             // A recent tool already on the wheel moves to the front; others take free slots.
@@ -574,7 +598,7 @@ enum TextWheel {
                 if let index = body.firstIndex(of: command) {
                     body.remove(at: index)
                     recents.append(command)
-                } else if added < room, tool.isOnWheel, !recents.contains(command) {
+                } else if added < room, tool.isOnWheel, !recents.contains(command), !head.contains(command) {
                     recents.append(command)
                     added += 1
                 }

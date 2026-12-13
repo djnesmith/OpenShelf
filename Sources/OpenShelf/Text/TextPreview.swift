@@ -20,6 +20,7 @@ enum TextPreview: Equatable {
             case .count: return .note("Counts the characters, words and lines, and shows them; the text stays as it is.")
             case .md5, .sha1, .sha256: return .note("Copies the \(tool.title) of the text; the text stays as it is.")
             case .jwt: return .note("Copies the token's header and payload; the text stays as it is.")
+            case .cron: return .note(Cron.parse(text.trimmingCharacters(in: .whitespacesAndNewlines))?.report() ?? Cron.notCron)
             case .reindent: return .note("Re-indents with the code tool for this language when chosen.")
             case .toMarkdown: return .note("Turns the formatted text into Markdown when chosen.")
             case .markdownLink: return .note("Makes a Markdown link from this text and the link you copied, when chosen.")

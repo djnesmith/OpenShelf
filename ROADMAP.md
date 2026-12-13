@@ -327,7 +327,7 @@ item on a shelf.
 | Extract | links, email addresses, numbers, dates, phone numbers (`NSDataDetector`), lines matching a pattern |
 | Count | characters, words, lines, sentences, reading time (a toast; the text is not changed) |
 | Hash | MD5, SHA-1, SHA-256 (CryptoKit) |
-| Dates | Unix time ↔ ISO 8601 ↔ local date, whichever way is detected |
+| Dates | Unix time ↔ ISO 8601 ↔ local date, whichever way is detected; Units (metric ↔ US), Local Time (a time in a zone on this Mac's clock) and Cron (what a cron line means, and its next runs) built 2026-12-13, FORK-FEATURES #72 |
 | Wrap | in quotes, parentheses, brackets, braces, a Markdown code fence, a block quote |
 | Markdown | link from the selection plus a link on the clipboard (`[text](url)`), align a Markdown table, headings up or down |
 | Generate | UUID, timestamp, placeholder text, random password (overlaps with C8) |
@@ -418,6 +418,13 @@ item on a shelf.
 - Builds on `NSDataDetector`.
 - Permissions: none for the files. Writing straight into Calendar or Contacts would need
   their permission, so files come first.
+
+**C11b. Smart actions** — built 2026-12-13 (FORK-FEATURES #72)
+- When the text wheel opens, the selection is read for what it is, locally, and the tool
+  that fits goes first: a JWT, JSON, URL-encoded text, a Unix time or ISO date, a cron
+  line, a time with a zone, a number with a unit, or Base64.
+- Not built: currencies (exchange rates need the network) and regular expressions (no
+  clear action to offer).
 
 **C12. More for the Edit window** — items 1-6 built 2026-11-19 (FORK-FEATURES #53) (David, 2026-11-18: "add your recs to the future features")
 The Edit window (FORK-FEATURES #53) has vim's motions, operators, text objects, surround,

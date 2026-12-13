@@ -183,7 +183,7 @@ final class SelectedTextController {
         snippetLibrary = Snippets.load(folder: SnippetWheel.folder())
         let strategy = TextAppStrategy.for(bundleID: app.bundleIdentifier)
         session = Session(text: selection, rich: nil, app: app, strategy: strategy, source: .accessibility,
-                          context: TextContext(text: selection, hasRichText: false, canUndo: false), location: location)
+                          context: TextContext(text: selection, hasRichText: false, canUndo: false, detects: false), location: location)
         showSnippets(at: "", location: location)
     }
 
@@ -312,6 +312,12 @@ final class SelectedTextController {
             }
             relay.pasteboard.writeText(decoded)
             ToastController.shared.show(Toast(systemImage: "key.horizontal", title: TextCommand.tool(tool).doneTitle, subtitle: "Header and payload; the signature isn't checked"), for: .seconds(4))
+        } else if tool == .cron {
+            if let cron = Cron.parse(session.text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                ToastController.shared.show(Toast(systemImage: "timer", title: "Cron", subtitle: cron.report()), for: .seconds(8))
+            } else {
+                ToastController.shared.show(Toast(systemImage: "timer", title: "Not a cron line", subtitle: Cron.notCron), for: .seconds(4))
+            }
         } else if let digest = tool.digest {
             let hex = TextInfo.hash(session.text, digest)
             relay.pasteboard.writeText(hex)

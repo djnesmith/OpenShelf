@@ -37,7 +37,9 @@ the file on a wedge and it's done, saved right next to the original.
   case (with slug), lines, format, code (encode, decode that says why it can't, JWT, generate),
   extract, count and hash, with
   search on the wheel, your last tools first and your own first page, and a live preview
-  beside it of what the hovered tool would do.
+  beside it of what the hovered tool would do. Smart actions put the tool that fits first
+  when the text is a JWT, JSON, a URL-encoded string, a date, a cron line, a time in a
+  zone, a number with a unit, or Base64.
   Password fields are refused.
 - **Snippets wheel:** ⌃⌥I in any app for dates, times and your own snippets: plain text files
   in a folder, with placeholders like `{date offset="+3d"}`, `{clipboard}` (never a password

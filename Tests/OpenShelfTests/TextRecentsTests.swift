@@ -25,7 +25,8 @@ struct TextRecentsTests {
         // Clean Up, already there, moves to the front, ahead of Edit.
         let order = Self.commands(items)
         #expect(order.firstIndex(of: .tool(.cleanUp))! < order.firstIndex(of: .edit)!)
-        #expect(Self.commands(items).first == .undo)
+        // JSON's smart action, Re-indent, stays first; Undo next.
+        #expect(Self.commands(items).prefix(2) == [.tool(.reindent), .undo])
         #expect(Self.commands(items).last == .open(.more))
     }
 
@@ -60,7 +61,7 @@ struct TextFavoritesFitTests {
         let items = TextWheel.items(for: full, favorites: [.upperCase, .lowerCase, .titleCase, .sentenceCase])
         #expect(items.count <= WheelPaging.slotCount)
         let commands = TextRecentsTests.commands(items)
-        #expect(commands.first == .undo)
+        #expect(commands.prefix(2) == [.tool(.reindent), .undo])
         #expect(commands.contains(.edit))
         #expect(commands.last == .open(.more))
         #expect(commands.contains(.tool(.upperCase)))

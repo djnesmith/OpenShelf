@@ -53,9 +53,10 @@ struct TextWheelTests {
         #expect(Self.commands(TextWheel.items(for: context)) == [.edit, .tool(.trim), .tool(.cleanUp), .tool(.toMarkdown), .open(.more)])
     }
 
+    /// JSON's smart action is Re-indent, so it comes first.
     @Test func dataGetsReindentAndConvertButNotMarkdown() {
         let context = TextContext(text: #"{"a":1}"#, hasRichText: true, canUndo: false)
-        #expect(Self.commands(TextWheel.items(for: context)) == [.edit, .tool(.trim), .tool(.cleanUp), .tool(.reindent), .open(.convert), .open(.more)])
+        #expect(Self.commands(TextWheel.items(for: context)) == [.tool(.reindent), .edit, .tool(.trim), .tool(.cleanUp), .open(.convert), .open(.more)])
     }
 
     @Test func undoComesFirstWhenTheSelectionIsTheLastResult() {
@@ -63,10 +64,10 @@ struct TextWheelTests {
         #expect(Self.commands(TextWheel.items(for: context)).prefix(2) == [.undo, .edit])
     }
 
-    /// The fullest first ring: Undo, Edit, Trim, Clean Up, Re-indent, Convert and More.
+    /// The fullest first ring: Re-indent (JSON's smart action), Undo, Edit, Trim, Clean Up, Convert and More.
     @Test func theFullestFirstRingIsExactlySeven() {
         let context = TextContext(text: #"{"a":1}"#, hasRichText: true, canUndo: true)
-        #expect(Self.commands(TextWheel.items(for: context)) == [.undo, .edit, .tool(.trim), .tool(.cleanUp), .tool(.reindent), .open(.convert), .open(.more)])
+        #expect(Self.commands(TextWheel.items(for: context)) == [.tool(.reindent), .undo, .edit, .tool(.trim), .tool(.cleanUp), .open(.convert), .open(.more)])
         #expect(TextWheel.items(for: context).count == WheelPaging.slotCount)
     }
 
@@ -118,9 +119,9 @@ struct TextWheelTests {
             .open(.lines), .open(.textCase), .open(.fix), .open(.format), .open(.code), .open(.extract), .back(nil),
         ])
         #expect(Self.commands(TextWheel.items(for: context, group: .fix)) == [.tool(.trimLines), .tool(.straightenQuotes), .tool(.plainText), .tool(.stripTracking), .tool(.fixEncoding), .tool(.stripANSI), .back(.more)])
-        #expect(Self.commands(TextWheel.items(for: context, group: .format)) == [.open(.indentation), .open(.wrap), .open(.markdown), .tool(.convertDate), .back(.more)])
+        #expect(Self.commands(TextWheel.items(for: context, group: .format)) == [.open(.indentation), .open(.wrap), .open(.markdown), .tool(.convertDate), .tool(.convertUnits), .tool(.localTime), .back(.more)])
         #expect(Self.commands(TextWheel.items(for: context, group: .indentation)).last == .back(.format))
-        #expect(Self.commands(TextWheel.items(for: context, group: .code)) == [.open(.encode), .open(.decode), .open(.hash), .open(.generate), .tool(.jwt), .back(.more)])
+        #expect(Self.commands(TextWheel.items(for: context, group: .code)) == [.open(.encode), .open(.decode), .open(.hash), .open(.generate), .tool(.jwt), .tool(.cron), .back(.more)])
         #expect(Self.commands(TextWheel.items(for: context, group: .hash)) == [.tool(.md5), .tool(.sha1), .tool(.sha256), .back(.code)])
         #expect(Self.commands(TextWheel.items(for: context, group: .extract)) == [.tool(.extractLinks), .tool(.extractEmails), .tool(.extractNumbers), .tool(.extractPhoneNumbers), .tool(.extractDates), .tool(.count), .back(.more)])
         #expect(Self.commands(TextWheel.items(for: context, group: .lines)) == [
