@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import OpenShelf
@@ -81,6 +82,70 @@ struct SnippetsTests {
 
     @Test func noClipboardIsEmpty() throws {
         #expect(try Snippets.expand("[{clipboard}]", file: "x", context: Self.context(clipboard: nil)).get().text == "[]")
+    }
+
+    /// `{app}` is the name of the app the snippet goes into; none known is empty.
+    @Test func appIsTheTargetAppsName() throws {
+        var context = Self.context()
+        context.app = "TextEdit"
+        #expect(try Snippets.expand("Sent from {app}", file: "x", context: context).get().text == "Sent from TextEdit")
+        #expect(try Snippets.expand("[{app}]", file: "x", context: Self.context()).get().text == "[]")
+        #expect(throws: Snippets.Problem.self) { try Snippets.expand("{app format=\"x\"}", file: "x", context: context).get() }
+    }
+
+    /// Repeats fill each time ({uuid} anew each time); filled text is never read for
+    /// placeholders again; braces inside a placeholder are refused, not guessed at.
+    @Test func repeatedAndNestedPlaceholders() throws {
+        var context = Self.context(clipboard: "{selection} {cursor}", selection: "")
+        context.app = "Mail"
+        context.uuid = { UUID().uuidString }
+        let text = try Snippets.expand("{app}/{app} {clipboard} [{selection}] {uuid} {uuid}", file: "x", context: context).get().text
+        let parts = text.split(separator: " ")
+        #expect(parts.prefix(4) == ["Mail/Mail", "{selection}", "{cursor}", "[]"])
+        #expect(parts.count == 6 && parts[4] != parts[5] && parts[4].count == 36)
+        guard case .failure(let problem) = Snippets.expand("{clip{board}}", file: "x", context: context) else {
+            Issue.record("a nested placeholder should be refused")
+            return
+        }
+        #expect(problem.message == "can't read {clip{board}")
+    }
+
+    /// The context a snippet is filled from takes the clipboard without a concealed copy.
+    @MainActor @Test func currentContextSkipsAConcealedClipboard() {
+        let pasteboard = FakeTextPasteboard(text: "copied")
+        #expect(Snippets.Context.current(pasteboard: pasteboard, selection: "SEL", app: "Notes").clipboard == "copied")
+        #expect(Snippets.Context.current(pasteboard: pasteboard, selection: "SEL", app: "Notes").app == "Notes")
+        #expect(Snippets.Context.current(pasteboard: pasteboard, selection: "SEL", app: nil).app == "")
+        pasteboard.items = [[.string: Data("hunter2".utf8), NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"): Data()]]
+        #expect(Snippets.Context.current(pasteboard: pasteboard, selection: "SEL", app: "Notes").clipboard == nil)
+    }
+
+    /// A password manager's copy (marked `org.nspasteboard.ConcealedType`) never fills
+    /// `{clipboard}`; read from a private pasteboard, never the real clipboard.
+    @MainActor @Test func concealedClipboardIsSkipped() {
+        let board = NSPasteboard(name: NSPasteboard.Name("com.djnesmith.OpenShelf.tests.concealed"))
+        defer { board.releaseGlobally() }
+        let pasteboard = SystemTextPasteboard(board)
+        // Written by name, as a password manager writes it.
+        let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+        board.clearContents()
+        board.setString("hunter2", forType: .string)
+        #expect(pasteboard.unconcealedString() == "hunter2")
+        board.clearContents()
+        let item = NSPasteboardItem()
+        item.setString("hunter2", forType: .string)
+        item.setData(Data(), forType: concealed)
+        board.writeObjects([item])
+        #expect(pasteboard.string() == "hunter2")
+        #expect(pasteboard.unconcealedString() == nil)
+        // Marked on a second item only still counts.
+        board.clearContents()
+        let plain = NSPasteboardItem()
+        plain.setString("visible", forType: .string)
+        let marked = NSPasteboardItem()
+        marked.setData(Data(), forType: concealed)
+        board.writeObjects([plain, marked])
+        #expect(pasteboard.unconcealedString() == nil)
     }
 
     /// One snippet a file (its name the snippet's), subfolders as groups, hidden files and

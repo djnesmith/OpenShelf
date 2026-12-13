@@ -374,6 +374,9 @@ item on a shelf.
   - `{cursor}`
   - `{uuid}`
   - `{epoch}`
+  - `{app}`: the name of the app the snippet goes into (built 2026-12-13, FORK-FEATURES #71)
+- `{clipboard}` is empty when any clipboard item is marked `org.nspasteboard.ConcealedType`
+  (password managers); built 2026-12-13, FORK-FEATURES #71.
 - **Its own wheel and hotkey (David, 2026-11-18):** "i like the idea of a new wheel and
   hotkey for snippets". A second hotkey that opens the Snippets wheel directly is the
   planned way in, no longer optional.

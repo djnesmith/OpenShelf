@@ -45,6 +45,10 @@ final class FakeTextPasteboard: TextPasteboard {
 
     func string() -> String? { items.first?[.string].map { String(decoding: $0, as: UTF8.self) } }
 
+    func unconcealedString() -> String? {
+        items.contains { $0[SystemTextPasteboard.concealedType] != nil } ? nil : string()
+    }
+
     func richText() -> RichText? { items.first?[.html].map { RichText(kind: .html, data: $0) } }
 
     var currentText: String? { string() }

@@ -40,7 +40,8 @@ the file on a wedge and it's done, saved right next to the original.
   beside it of what the hovered tool would do.
   Password fields are refused.
 - **Snippets wheel:** ⌃⌥I in any app for dates, times and your own snippets: plain text files
-  in a folder, with placeholders like `{date offset="+3d"}`, `{clipboard}` and `{cursor}`.
+  in a folder, with placeholders like `{date offset="+3d"}`, `{clipboard}` (never a password
+  manager's copy), `{app}` and `{cursor}`.
 - **Edit window with vim keys:** the selection in a window with vim's motions, counts,
   operators, text objects, registers (yank goes to the Mac clipboard), macros, `.` and
   surround, visual block (⌃V with I and A), `:s` find and replace, `gq`, `jk`, ⌃A/⌃X, `R`,

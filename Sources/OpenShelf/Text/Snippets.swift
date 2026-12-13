@@ -90,9 +90,19 @@ enum Snippets {
     struct Context {
         var now: Date
         var calendar: Calendar
+        /// Nil for nothing, or text a password manager marked as concealed.
         var clipboard: String?
         var selection: String
+        /// The name of the app the snippet goes into.
+        var app: String = ""
         var uuid: () -> String = { UUID().uuidString }
+
+        /// Now, the clipboard as `{clipboard}` may use it (never a concealed copy), the
+        /// selection and the target app's name.
+        @MainActor
+        static func current(pasteboard: TextPasteboard, selection: String, app: String?) -> Context {
+            Context(now: .now, calendar: .current, clipboard: pasteboard.unconcealedString(), selection: selection, app: app ?? "")
+        }
     }
 
     /// The text to put in, and how many characters of it come after `{cursor}` (how many
@@ -183,6 +193,7 @@ enum Snippets {
             return .success(format(when, attributes["format"] ?? (name == "date" ? "yyyy-MM-dd" : "HH:mm"), calendar: context.calendar))
         case "clipboard": return .success(context.clipboard ?? "")
         case "selection": return .success(context.selection)
+        case "app": return .success(context.app)
         case "cursor": return .success(nil)
         case "uuid": return .success(context.uuid())
         case "epoch": return .success(String(Int(context.now.timeIntervalSince1970)))

@@ -205,7 +205,7 @@ final class SelectedTextController {
     /// Fills in the snippet and pastes it at the cursor (over the selection, if any), then
     /// moves the cursor to `{cursor}`. A bad placeholder says which file and line.
     private func insert(_ entry: Snippets.Entry, into session: Session) async {
-        let context = Snippets.Context(now: .now, calendar: .current, clipboard: relay.pasteboard.string(), selection: session.text)
+        let context = Snippets.Context.current(pasteboard: relay.pasteboard, selection: session.text, app: session.app.localizedName)
         switch SnippetWheel.expand(entry, context: context) {
         case .failure(let problem):
             ToastController.shared.show(Toast(systemImage: "exclamationmark.triangle", title: "Snippet not used", subtitle: problem.description), for: .seconds(5))

@@ -31,6 +31,8 @@ protocol TextPasteboard: AnyObject {
     /// Replaces the contents with `text`, for the user to keep (⌥ copies).
     func writeText(_ text: String)
     func string() -> String?
+    /// The text, unless a password manager marked it concealed (for `{clipboard}`).
+    func unconcealedString() -> String?
     func richText() -> RichText?
 }
 
@@ -100,6 +102,14 @@ final class SystemTextPasteboard: TextPasteboard {
 
     func string() -> String? {
         pasteboard.string(forType: .string)
+    }
+
+    /// The nspasteboard.org mark password managers put on what they copy.
+    static let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+
+    func unconcealedString() -> String? {
+        // `types` lists every item's types, so a mark on any item counts.
+        (pasteboard.types ?? []).contains(Self.concealedType) ? nil : string()
     }
 
     func richText() -> RichText? {

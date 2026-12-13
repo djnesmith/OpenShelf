@@ -644,6 +644,12 @@ Case ▸ Code Case ▸ slug makes text into a URL or file-name slug: other scrip
 - Files: `Sources/OpenShelf/Text/CaseTransforms.swift` (`slug`), `Text/CodeTransforms.swift` (`decodeChecked`, `DecodeProblem`, `readJWTChecked`), `Text/TextWheel.swift` (`.slug`, `decodeOutcome`), `Text/TextPreview.swift`, `Text/SelectedTextController.swift` (`run`), `Wheel/WheelSearch.swift`
 - Check: `swift test --filter 'CodeTransformsTests|CaseTransformsTests'`. In the app: select "Crème Brûlée!", ⌃⌥Space, type "slug": it becomes "creme-brulee". Select "not base64!", More ▸ Code ▸ Decode ▸ Base64: the toast says "Not Base64" and why.
 
+### 71. Snippets: `{app}`, and `{clipboard}` skips password managers' copies (ROADMAP C8)
+`{app}` in a snippet file is the name of the app the snippet goes into ("Sent from {app}" in Mail is "Sent from Mail"); empty when macOS gives no name. `{clipboard}` is now empty when what's on the clipboard is marked `org.nspasteboard.ConcealedType` on any item (the nspasteboard.org mark password managers put on their copies; which ones do is not checked here), so a marked password is never pasted into a snippet. `{selection}`, `{uuid}` and `{clipboard}` were already in #63. A placeholder's text is never read for placeholders again, each `{uuid}` is a new one, and an unknown placeholder still refuses the snippet with its file and line (#63, unchanged).
+- Commits: this one
+- Files: `Sources/OpenShelf/Text/Snippets.swift` (`Context.app`, `Context.current`, `{app}`), `Text/TextPasteboard.swift` (`unconcealedString`, `concealedType`), `Text/SelectedTextController.swift` (`insert`)
+- Check: `swift test --filter SnippetsTests`. In the app: a snippet file "Sent.txt" holding `Sent from {app}`, cursor in TextEdit, ⌃⌥I, Sent: "Sent from TextEdit" appears. Copy a password in 1Password, then a snippet holding `[{clipboard}]`: "[]" appears.
+
 ## Outside the repo
 
 - `~/bin/update-all.sh` checks for upstream commits with `check_upstream "$HOME/Dropbox/Dev/OpenShelf" upstream OpenShelf`. It only reports them and never merges.
