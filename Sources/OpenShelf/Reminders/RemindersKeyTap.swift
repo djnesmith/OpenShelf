@@ -294,8 +294,17 @@ enum RemindersKeyActions {
         // The search field: the sheet walk waits for leaveSearch, off the typing path.
         guard !RemindersKeys.isSearchField(focus) else { return focus }
         focus.hasSheetOrPopover = MailKeyTap.hasSheetOrPopover(app)
-        // The window itself (after Go To): nothing more to read.
-        guard role == "AXOutline" else { return focus }
+        // The window itself (after Go To, or Command-Tab back): its reminder list's selection.
+        guard role == "AXOutline" else {
+            if let window, let list = reminderList(in: window, depth: 0), let selected = selectedRows(list) {
+                focus.windowListSelected = selected.count
+                // Only a row selected alone can be edited. A row whose parts can't be read counts
+                // as edited, so an unread look passes the key to Reminders.
+                focus.windowListEditing = selected.count == 1
+                    && (AXMenuNode.childElements(selected[0]).isEmpty || element(withID: quickBarDateID, in: selected[0], depth: 0) != nil)
+            }
+            return focus
+        }
         var editable: CFTypeRef?
         AXUIElementCopyAttributeValue(focused, "AXEditable" as CFString, &editable)
         let kind = outlineKind(focused)
@@ -307,14 +316,24 @@ enum RemindersKeyActions {
     }
 
     /// The reminders outline, when the key rule still holds now: checked again when an
-    /// action runs, since the key went first and focus may have moved meanwhile.
+    /// action runs, since the key went first and focus may have moved meanwhile. When the
+    /// window itself has the keyboard (after Command-Tab back), the outline is given it here,
+    /// for every caller: a key's action, b's write, the Due Date menu and the list pickers.
     static func listIfStillAllowed() -> AXUIElement? {
         guard RemindersKeys.refusal(readFocus(), modifiers: []) == nil, let app = app(),
               let focused = AXMenuNode.element(app, kAXFocusedUIElementAttribute) else {
             KeysLog.note("reminders: action dropped, the reminder list no longer has the keyboard")
             return nil
         }
-        return focused
+        guard AXMenuNode.string(focused, kAXRoleAttribute) == "AXWindow" else { return focused }
+        // The window had the keyboard (`RemindersKeys.refusal`): its reminder list gets it.
+        guard let list = reminderList(in: focused, depth: 0) else {
+            KeysLog.note("reminders: action dropped, the window's reminder list can't be read")
+            return nil
+        }
+        let result = AXUIElementSetAttributeValue(list, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        KeysLog.note("reminders: the window had the keyboard; the reminder list gets it: \(result == .success ? "done" : "AXError \(result.rawValue)")")
+        return list
     }
 
     static func perform(_ action: RemindersKeys.Action) {

@@ -128,10 +128,15 @@ enum RemindersKeys {
         var hasSheetOrPopover: Bool
         /// Rows selected in the focused outline.
         var selectedCount: Int = 0
+        /// With the window itself focused: rows selected in its reminder list, and whether one
+        /// of them is being edited (its QuickBar shows).
+        var windowListSelected: Int = 0
+        var windowListEditing: Bool = false
     }
 
-    /// Why a key goes to Reminders, or nil when it is taken. Taken only while the reminders
-    /// outline itself has the keyboard: typing in a title or notes moves focus to a text
+    /// Why a key goes to Reminders, or nil when it is taken. Taken while the reminders
+    /// outline has the keyboard, or the window itself has it with a reminder selected in its
+    /// list and none being edited: typing in a title or notes moves focus to a text
     /// field (Check Reminders look 3), and a Reminders dialog or popover takes it too.
     /// Anything unread passes. `undoWaiting`: u or z (and g with Go To, `takenOffTheList`)
     /// while a typed date can still be undone is taken on any outline, the sidebar's or one
@@ -148,6 +153,13 @@ enum RemindersKeys {
         guard focus.windowIsStandard else { return "the window isn't a standard window" }
         guard !focus.isEditable else { return "focus is editable" }
         if landing, focus.role == "AXWindow" { return nil }
+        // Focus on the window itself (after Command-Tab back, an Undo, a Go To that didn't
+        // land) stays there until a click (keys.log, 2026-12-14). With a reminder selected in
+        // its list the key is taken and the list gets the keyboard (`listIfStillAllowed`).
+        // Typing never reaches here: a title, notes or search has a text field focused.
+        if focus.role == "AXWindow", focus.windowListSelected > 0 {
+            return focus.windowListEditing ? "a reminder is being edited" : nil
+        }
         guard focus.role == "AXOutline" else { return "focus is \(focus.role ?? "nothing"), not the reminder list" }
         if undoWaiting { return nil }
         guard focus.isReminderList else { return focus.isSidebar ? "focus is the sidebar" : "focus is not the reminder list" }

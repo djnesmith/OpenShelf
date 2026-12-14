@@ -999,6 +999,46 @@ struct RemindersKeysTests {
         #expect(!RemindersKeys.landsNow(before: before, now: newList, lastLook: true, focus: sheet))
     }
 
+    /// After Command-Tab back (or an Undo, or a Go To that didn't land) Reminders leaves focus
+    /// on its window, and it stays there until a click (keys.log, 2026-12-14 21:42:09Z and
+    /// 21:42:28Z: 4 s and 11 s after "tap on"; David: "if i click a row it works"). With a
+    /// reminder selected in the window's list and none being edited, the key is taken and the
+    /// list gets the keyboard. Typing can't be taken: a title, notes or search has a text
+    /// field focused, never the window.
+    @Test func keysActWhenTheWindowHasFocusAndAReminderIsSelected() {
+        var window = Self.inList
+        window.role = "AXWindow"
+        window.isReminderList = false
+        window.selectedCount = 0
+        window.windowListSelected = 1
+        #expect(RemindersKeys.refusal(window, modifiers: []) == nil)
+        #expect(RemindersKeys.refusal(window, modifiers: .shift) == nil)
+        var none = window
+        none.windowListSelected = 0
+        #expect(RemindersKeys.refusal(none, modifiers: []) == "focus is AXWindow, not the reminder list")
+        var editing = window
+        editing.windowListEditing = true
+        #expect(RemindersKeys.refusal(editing, modifiers: []) == "a reminder is being edited")
+        var title = window
+        title.role = "AXTextField"
+        #expect(RemindersKeys.refusal(title, modifiers: []) == "focus is AXTextField, not the reminder list")
+        var search = window
+        search.role = "AXTextField"
+        search.subrole = "AXSearchField"
+        #expect(RemindersKeys.refusal(search, modifiers: []) != nil)
+        var notes = window
+        notes.role = "AXTextArea"
+        notes.isEditable = true
+        #expect(RemindersKeys.refusal(notes, modifiers: []) == "focus is editable")
+        #expect(RemindersKeys.refusal(window, modifiers: .other) == "a modifier is held")
+        var sheet = window
+        sheet.hasSheetOrPopover = true
+        #expect(RemindersKeys.refusal(sheet, modifiers: []) == "a sheet or popover is up")
+        var behind = window
+        behind.hasKeyboard = false
+        #expect(RemindersKeys.refusal(behind, modifiers: []) == "Reminders doesn't have the keyboard")
+    }
+
     /// Right after Go To, Reminders leaves focus on its window: while the new list lands, a
     /// key there is taken (not lost, not sent to Reminders) and waits for the list; every
     /// other block holds.
