@@ -366,13 +366,11 @@ enum RemindersKeys {
         alreadyHas(one, wanted: wanted, when: when) ?? .notSet(rowDiffers)
     }
 
-    /// Nothing to write when the reminder's due date is already the one typed: the window
-    /// hasn't caught up, or, with a start date of its own, its row shows that start date,
-    /// which only Reminders changes. Nil when the due date differs.
+    /// Nothing to write when the due date and the start date (if any) are already the one
+    /// typed: the window hasn't caught up. Nil when either differs, so it is written.
     static func alreadyHas(_ one: DueDateCandidate, wanted: DateComponents, when: String) -> TypedDueDateResult? {
-        guard dueMatches(one.due, wanted) else { return nil }
-        guard let start = one.start, !startMatches(start, one.due) else { return .alreadySet(when) }
-        return .startShown(when)
+        guard dueMatches(one.due, wanted), one.start == nil || startMatches(one.start, wanted) else { return nil }
+        return .alreadySet(when)
     }
 
     /// Which of the dates a fresh read got wrong, for keys.log (never the dates); nil when both match.
@@ -394,20 +392,13 @@ enum RemindersKeys {
         return [start.year, start.month, start.day] == [date.year, date.month, date.day]
     }
 
-    /// The start date written with a typed due date: always given, since EventKit adds one
-    /// equal to the due date when it is left out (probe, 2026-12-14). Moved with the due date
-    /// (`movedStart`), or exactly as it was, none included.
-    static func startWritten(_ start: DateComponents?, oldDue: DateComponents?, newDue: DateComponents) -> DateComponents? {
-        movedStart(start, oldDue: oldDue, newDue: newDue) ?? start
-    }
-
-    /// The start date written with a typed due date: moved with it when it was the old due
-    /// date, since Reminders' rows show the start date (David, 2026-12-14: his row "says
-    /// today 9:30" after "1 month" moved only the due date). A start date that differs from
-    /// the due date, or none, is left as it is (nil: not moved; `startWritten` writes it as it was).
-    static func movedStart(_ start: DateComponents?, oldDue: DateComponents?, newDue: DateComponents) -> DateComponents? {
-        guard let start, oldDue != nil, startMatches(start, oldDue), !startMatches(start, newDue) else { return nil }
-        return newDue
+    /// The start date written with a typed due date: any start date becomes the new due
+    /// date, since Reminders' rows show the start date (David, 2026-12-14: "Always move the
+    /// start date with the due date": "a would fix it? if so yes"). None stays none,
+    /// and is written as none: left out, EventKit adds one equal to the due date (probe,
+    /// 2026-12-14).
+    static func startWritten(_ start: DateComponents?, newDue: DateComponents) -> DateComponents? {
+        start == nil ? nil : newDue
     }
 
     /// Whether a due line starts with a day ("Today", "Fri, Dec 12", "Friday"): other lines
@@ -453,9 +444,6 @@ enum RemindersKeys {
         case set(String)
         /// Nothing written: Reminders' data already has the date typed.
         case alreadySet(String)
-        /// Nothing written: it already has the date typed, and its row shows a start date of
-        /// its own.
-        case startShown(String)
         /// Nothing in Reminders changed.
         case notSet(String)
         /// Written, read back wrong, and the old date put back and read back.
@@ -469,7 +457,6 @@ enum RemindersKeys {
         switch result {
         case .set: "set"
         case .alreadySet: "not written: Reminders' data already has that date; the row hasn't caught up"
-        case .startShown: "not written: Reminders' data already has that date; the row shows its own start date"
         case .notSet(let reason): "not set: \(reason)"
         case .restored(let what): "not set: \(what); the old date is back"
         case .mayHaveChanged(let what): "may have changed: \(what)"
@@ -482,7 +469,6 @@ enum RemindersKeys {
         switch result {
         case .set(let when): ("Due Date: \(when)", "Type u to undo")
         case .alreadySet(let when): ("Due Date: \(when)", "Already set. Reminders' window hasn't caught up yet")
-        case .startShown(let when): ("Due Date: \(when)", "Already set. Its row shows its start date: change that in Reminders")
         case .notSet(let reason): ("Due Date not set", reason)
         case .restored(let what): ("Due Date not set", "\(what); the old date is back")
         case .mayHaveChanged(let what): ("Due Date may have changed", "\(what); check the reminder")

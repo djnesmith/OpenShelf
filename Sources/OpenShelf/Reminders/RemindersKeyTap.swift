@@ -646,8 +646,8 @@ enum RemindersKeyActions {
     /// A typed date, written through EventKit (David's pick, 2026-12-07, via orc: "Apple's
     /// Reminders data interface ... one direct write, exact read-back, works in any list").
     /// Only the selected reminder's dueDateComponents and startDateComponents are read and
-    /// written: the start always (EventKit adds one left out), moved only when it was the old
-    /// due date (`RemindersKeys.startWritten`).
+    /// written: the start always (EventKit adds one left out), set to the new due date when it
+    /// has one (`RemindersKeys.startWritten`).
     /// Order: the same row and title as when the prompt opened; the row not being edited;
     /// Reminders access; the one open reminder with that title (`RemindersKeys.matchSelected`);
     /// write; read back from a fresh store; on a mismatch the old date is put back and read
@@ -702,7 +702,7 @@ enum RemindersKeyActions {
         if let already = RemindersKeys.alreadyHas(candidates[0], wanted: wanted, when: when) { return already }
         let oldStart = reminder.startDateComponents
         // Always written, so EventKit adds no start date of its own; read back with the due date.
-        let newStart = RemindersKeys.startWritten(oldStart, oldDue: old, newDue: wanted)
+        let newStart = RemindersKeys.startWritten(oldStart, newDue: wanted)
         let moves = !RemindersKeys.startMatches(newStart, oldStart)
 
         if let error = RemindersDueDate.save(reminder, due: wanted, start: newStart) {

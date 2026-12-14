@@ -3,8 +3,8 @@ import Foundation
 
 /// b's typed date through EventKit (David's pick, 2026-12-07): the one place OpenShelf
 /// touches Reminders' data. It reads reminders with the selected row's title and writes
-/// one reminder's dueDateComponents and startDateComponents (the start moved only when it
-/// was the old due date, `RemindersKeys.startWritten`); u puts back both as they were. Nothing else: no title,
+/// one reminder's dueDateComponents and startDateComponents (a start date it has moves to
+/// the new due date, `RemindersKeys.startWritten`); u puts back both as they were. Nothing else: no title,
 /// notes, repeat, alarm, completion, list, create or delete.
 @MainActor
 enum RemindersDueDate {
