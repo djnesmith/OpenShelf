@@ -315,6 +315,7 @@ enum RemindersKeys {
         var completed = false
         var repeats = false
         var due: DateComponents?
+        var start: DateComponents?
     }
 
     enum DueDateMatch: Equatable {
@@ -328,7 +329,8 @@ enum RemindersKeys {
     /// a list (its name is one of `listNames`) it must be in that list. A completed or
     /// repeating reminder is refused (a change through EventKit moves a whole series, with
     /// no question asked). Each of the row's lines that names a day must name the
-    /// reminder's day; a line that is only a time (Today's rows) must be its time.
+    /// reminder's due day or start day (a row shows the start date when it has one: David's
+    /// row, 2026-12-14); a line that is only a time (Today's rows) must be one of their times.
     static func matchSelected(_ candidates: [DueDateCandidate], listShown: String?, listNames: Set<String>, rowLines: [String],
                               now: Date, calendar: Calendar, locale: Locale = .current) -> DueDateMatch {
         guard !candidates.isEmpty else { return .refused("Reminders' data has no reminder with this title") }
@@ -339,16 +341,59 @@ enum RemindersKeys {
         }
         guard !one.completed else { return .refused("This reminder is completed") }
         guard !one.repeats else { return .refused("This reminder repeats: set its date in Reminders") }
-        let differ = DueDateMatch.refused("The reminder's row and Reminders' data show different dates")
+        let differ = DueDateMatch.refused(rowDiffers)
+        let dates = [one.due, one.start].compactMap { $0 }
         for line in rowLines {
             if lineNamesADay(line, now: now, calendar: calendar, locale: locale) {
-                let day = one.due.flatMap { calendar.date(from: DateComponents(year: $0.year, month: $0.month, day: $0.day)) }
-                guard let day, rowShowsDue(line, date: day, setsTime: false, now: now, calendar: calendar, locale: locale) else { return differ }
+                let shown = dates.contains { date in
+                    calendar.date(from: DateComponents(year: date.year, month: date.month, day: date.day))
+                        .map { rowShowsDue(line, date: $0, setsTime: false, now: now, calendar: calendar, locale: locale) } ?? false
+                }
+                guard shown else { return differ }
             } else if let time = shownTime(line, calendar: calendar, locale: locale) {
-                guard let due = one.due, due.hour == time.hour, (due.minute ?? 0) == time.minute else { return differ }
+                guard dates.contains(where: { $0.hour == time.hour && ($0.minute ?? 0) == time.minute }) else { return differ }
             }
         }
         return .found(0)
+    }
+
+    static let rowDiffers = "The reminder's row and Reminders' data show different dates"
+
+    /// A refused row whose reminder already has the date typed says so (`alreadyHas`): the
+    /// date landed on an earlier try (David, 2026-12-14: his second "1 month" was refused
+    /// 23 s after the first was set). Otherwise the refusal stands.
+    static func rowDiffersResult(_ one: DueDateCandidate, wanted: DateComponents, when: String) -> TypedDueDateResult {
+        alreadyHas(one, wanted: wanted, when: when) ?? .notSet(rowDiffers)
+    }
+
+    /// Nothing to write when the reminder's due date is already the one typed: the window
+    /// hasn't caught up, or, with a start date of its own, its row shows that start date,
+    /// which only Reminders changes. Nil when the due date differs.
+    static func alreadyHas(_ one: DueDateCandidate, wanted: DateComponents, when: String) -> TypedDueDateResult? {
+        guard dueMatches(one.due, wanted) else { return nil }
+        guard let start = one.start, !dueMatches(start, one.due) else { return .alreadySet(when) }
+        return .startShown(when)
+    }
+
+    /// Whether a fresh read has the due and start dates wanted (nil read: couldn't be read).
+    static func readBackMatches(_ read: (due: DateComponents?, start: DateComponents?)?, due: DateComponents?, start: DateComponents?) -> Bool {
+        guard let read else { return false }
+        return dueMatches(read.due, due) && dueMatches(read.start, start)
+    }
+
+    /// The start date written with a typed due date: moved with it when it was the old due
+    /// date, since Reminders' rows show the start date (David, 2026-12-14: his row "says
+    /// today 9:30" after "1 month" moved only the due date). A start date that differs from
+    /// the due date, or none, is left as it is (nil: not written).
+    static func movedStart(_ start: DateComponents?, oldDue: DateComponents?, newDue: DateComponents) -> StartMove? {
+        guard let start, oldDue != nil, dueMatches(start, oldDue), !dueMatches(start, newDue) else { return nil }
+        return StartMove(old: start, written: newDue)
+    }
+
+    /// A start date OpenShelf moved with a typed due date: what it was and what was written.
+    struct StartMove: Equatable {
+        var old: DateComponents
+        var written: DateComponents
     }
 
     /// Whether a due line starts with a day ("Today", "Fri, Dec 12", "Friday"): other lines
@@ -392,6 +437,11 @@ enum RemindersKeys {
     enum TypedDueDateResult: Equatable {
         /// Written and read back.
         case set(String)
+        /// Nothing written: Reminders' data already has the date typed.
+        case alreadySet(String)
+        /// Nothing written: it already has the date typed, and its row shows a start date of
+        /// its own.
+        case startShown(String)
         /// Nothing in Reminders changed.
         case notSet(String)
         /// Written, read back wrong, and the old date put back and read back.
@@ -404,6 +454,8 @@ enum RemindersKeys {
     static func logLine(_ result: TypedDueDateResult) -> String {
         switch result {
         case .set: "set"
+        case .alreadySet: "not written: Reminders' data already has that date; the row hasn't caught up"
+        case .startShown: "not written: Reminders' data already has that date; the row shows its own start date"
         case .notSet(let reason): "not set: \(reason)"
         case .restored(let what): "not set: \(what); the old date is back"
         case .mayHaveChanged(let what): "may have changed: \(what)"
@@ -415,6 +467,8 @@ enum RemindersKeys {
     static func typedDueDateToast(_ result: TypedDueDateResult) -> (String, String?) {
         switch result {
         case .set(let when): ("Due Date: \(when)", "Type u to undo")
+        case .alreadySet(let when): ("Due Date: \(when)", "Already set. Reminders' window hasn't caught up yet")
+        case .startShown(let when): ("Due Date: \(when)", "Already set. Its row shows its start date: change that in Reminders")
         case .notSet(let reason): ("Due Date not set", reason)
         case .restored(let what): ("Due Date not set", "\(what); the old date is back")
         case .mayHaveChanged(let what): ("Due Date may have changed", "\(what); check the reminder")
@@ -479,6 +533,8 @@ enum RemindersKeys {
         var old: DateComponents?
         var written: DateComponents
         var setAt: Date
+        /// The start date moved with it, put back with it.
+        var start: StartMove?
     }
 
     /// How long after a typed date u still undoes it.
@@ -498,9 +554,10 @@ enum RemindersKeys {
     /// Why the old date is not put back, from the reminder as Reminders' data has it now
     /// (nil when it can't be read); nil when it may be. A date changed since OpenShelf
     /// wrote it is never overwritten.
-    static func dueDateUndoRefusal(_ now: DueDateCandidate?, written: DateComponents) -> String? {
+    static func dueDateUndoRefusal(_ now: DueDateCandidate?, written: DateComponents, start: StartMove? = nil) -> String? {
         guard let now else { return "Reminders' data no longer has this reminder" }
         guard dueMatches(now.due, written) else { return "Its date changed since; it is left as it is" }
+        if let start, !dueMatches(now.start, start.written) { return "Its date changed since; it is left as it is" }
         guard !now.completed else { return "This reminder is completed" }
         guard !now.repeats else { return "This reminder repeats" }
         return nil
@@ -517,10 +574,15 @@ enum RemindersKeys {
 
     /// What an undo's write came to: the save's error, if any, and the old date read back
     /// from a fresh store (nil when it can't be read).
-    static func undoResult(saveError: String?, readBack: DateComponents??, old: DateComponents?, calendar: Calendar) -> DueDateUndoResult {
+    static func undoResult(saveError: String?, readBack: DateComponents??, old: DateComponents?, calendar: Calendar,
+                           startBack: DateComponents?? = nil, start: StartMove? = nil) -> DueDateUndoResult {
         if let saveError { return .notUndone("Reminders didn't take the date (\(saveError))") }
         guard let readBack else { return .mayHaveChanged("The old date couldn't be read back") }
         guard dueMatches(readBack, old) else { return .mayHaveChanged("Reminders kept another date") }
+        if let start {
+            guard let startBack else { return .mayHaveChanged("The old date couldn't be read back") }
+            guard dueMatches(startBack, start.old) else { return .mayHaveChanged("Reminders kept another date") }
+        }
         return .undone(describeDue(old, calendar: calendar))
     }
 

@@ -3,8 +3,9 @@ import Foundation
 
 /// b's typed date through EventKit (David's pick, 2026-12-07): the one place OpenShelf
 /// touches Reminders' data. It reads reminders with the selected row's title and writes
-/// one reminder's dueDateComponents (u puts back the ones it had), nothing else: no
-/// title, notes, repeat, alarm, completion, list, create or delete.
+/// one reminder's dueDateComponents, and its startDateComponents when they were the old due
+/// date (`RemindersKeys.movedStart`); u puts back what it had. Nothing else: no title,
+/// notes, repeat, alarm, completion, list, create or delete.
 @MainActor
 enum RemindersDueDate {
     private static let store = EKEventStore()
@@ -57,30 +58,33 @@ enum RemindersDueDate {
 
     static func candidate(_ reminder: EKReminder) -> RemindersKeys.DueDateCandidate {
         RemindersKeys.DueDateCandidate(listName: reminder.calendar?.title ?? "", completed: reminder.isCompleted,
-                                       repeats: reminder.hasRecurrenceRules, due: reminder.dueDateComponents)
+                                       repeats: reminder.hasRecurrenceRules, due: reminder.dueDateComponents,
+                                       start: reminder.startDateComponents)
     }
 
-    /// Writes `due` (nil clears it) and commits; nil on success, else the error's code.
-    /// A refused save leaves the reminder as it was, in Reminders and in this store.
-    static func save(_ reminder: EKReminder, due: DateComponents?) -> String? {
+    /// Writes `due` (nil clears it), and `start` when given, and commits; nil on success,
+    /// else the error's code. A refused save leaves the reminder as it was, in Reminders and
+    /// in this store.
+    static func save(_ reminder: EKReminder, due: DateComponents?, start: DateComponents? = nil) -> String? {
         let before = reminder.dueDateComponents
+        let startBefore = reminder.startDateComponents
         reminder.dueDateComponents = due
+        if let start { reminder.startDateComponents = start }
         do {
             try store.save(reminder, commit: true)
             return nil
         } catch {
             reminder.dueDateComponents = before
+            if start != nil { reminder.startDateComponents = startBefore }
             let ns = error as NSError
             return "\(ns.domain == EKErrorDomain ? "EKError" : ns.domain) \(ns.code)"
         }
     }
 
-    /// The reminder's due date as a new store reads it from Reminders' data: not this
-    /// store's copy of what was written. Nil when the reminder can't be read; `.some(nil)`
-    /// when it has no due date.
-    static func freshDue(of reminder: EKReminder) -> DateComponents?? {
+    /// The reminder's due and start dates as a new store reads them; nil when it can't be read.
+    static func freshDates(of reminder: EKReminder) -> (due: DateComponents?, start: DateComponents?)? {
         let fresh = EKEventStore()
         guard let read = fresh.calendarItem(withIdentifier: reminder.calendarItemIdentifier) as? EKReminder else { return nil }
-        return .some(read.dueDateComponents)
+        return (read.dueDateComponents, read.startDateComponents)
     }
 }

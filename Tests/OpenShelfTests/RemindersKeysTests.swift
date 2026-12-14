@@ -560,6 +560,132 @@ struct RemindersKeysTests {
         #expect(!RemindersKeys.dueMatches(dayOnly, nil))
     }
 
+    /// A typed due date moves the start date with it only when the start date was the old
+    /// due date: Reminders' rows show the start date (David, 2026-12-14: his row "says today
+    /// 9:30" after "1 month" moved only the due date). No start date, or another one, stays.
+    @Test func theStartDateMovesWithTheDueDateOnlyWhenTheyWereTheSame() {
+        let today930 = DateComponents(year: 2026, month: 12, day: 14, hour: 9, minute: 30)
+        let jan930 = DateComponents(year: 2027, month: 1, day: 14, hour: 9, minute: 30)
+        let todayAllDay = DateComponents(year: 2026, month: 12, day: 14)
+        let janAllDay = DateComponents(year: 2027, month: 1, day: 14)
+        let earlier = DateComponents(year: 2026, month: 12, day: 1, hour: 8, minute: 0)
+
+        // start == due: both move, and the move is kept for u.
+        #expect(RemindersKeys.movedStart(today930, oldDue: today930, newDue: jan930) == .init(old: today930, written: jan930))
+        // All day: both are days, and both move as days.
+        #expect(RemindersKeys.movedStart(todayAllDay, oldDue: todayAllDay, newDue: janAllDay) == .init(old: todayAllDay, written: janAllDay))
+        // No start date: none is written.
+        #expect(RemindersKeys.movedStart(nil, oldDue: today930, newDue: jan930) == nil)
+        // A start date of its own: left as it is.
+        #expect(RemindersKeys.movedStart(earlier, oldDue: today930, newDue: jan930) == nil)
+        // A day-only start isn't the same as a due date with a time.
+        #expect(RemindersKeys.movedStart(todayAllDay, oldDue: today930, newDue: jan930) == nil)
+        // No old due date: nothing to move with.
+        #expect(RemindersKeys.movedStart(today930, oldDue: nil, newDue: jan930) == nil)
+        // The date typed is the date it has: nothing to move.
+        #expect(RemindersKeys.movedStart(today930, oldDue: today930, newDue: today930) == nil)
+    }
+
+    /// A row shows the start date when there is one: that row is the reminder's, not a reason
+    /// to refuse it. A day or time that is neither date still is.
+    @Test func aRowShowingTheStartDateIsStillTheReminder() {
+        typealias Candidate = RemindersKeys.DueDateCandidate
+        let calendar = SnoozeTimeTests.calendar
+        let us = Locale(identifier: "en_US")
+        let now = SnoozeTimeTests.wednesday(10)
+        let today9 = DateComponents(year: 2026, month: 11, day: 18, hour: 9, minute: 0)
+        let nextMonth9 = DateComponents(year: 2026, month: 12, day: 18, hour: 9, minute: 0)
+        let started = Candidate(listName: "Work", due: nextMonth9, start: today9)
+        func match(_ lines: [String], _ one: Candidate = started) -> RemindersKeys.DueDateMatch {
+            RemindersKeys.matchSelected([one], listShown: nil, listNames: ["Work"], rowLines: lines, now: now, calendar: calendar, locale: us)
+        }
+        let differ = RemindersKeys.DueDateMatch.refused(RemindersKeys.rowDiffers)
+
+        #expect(match(["Today"]) == .found(0))
+        #expect(match(["9:00 AM"]) == .found(0))
+        #expect(match(["Fri, Dec 18"]) == .found(0))
+        #expect(match(["Tomorrow"]) == differ)
+        #expect(match(["10:00 AM"]) == differ)
+        // Without a start date, only the due date counts.
+        #expect(match(["Today"], Candidate(listName: "Work", due: nextMonth9)) == differ)
+    }
+
+    /// u puts back the start date it moved, and checks it: a start date changed since is
+    /// left as it is, and one read back wrong says so.
+    @Test func uPutsBackTheStartDateItMoved() {
+        let calendar = SnoozeTimeTests.calendar
+        let today930 = DateComponents(year: 2026, month: 12, day: 14, hour: 9, minute: 30)
+        let jan930 = DateComponents(year: 2027, month: 1, day: 14, hour: 9, minute: 30)
+        let other = DateComponents(year: 2026, month: 12, day: 20, hour: 8, minute: 0)
+        let moved = RemindersKeys.StartMove(old: today930, written: jan930)
+        func refusal(start: DateComponents?) -> String? {
+            RemindersKeys.dueDateUndoRefusal(.init(listName: "Work", due: jan930, start: start), written: jan930, start: moved)
+        }
+        func result(startBack: DateComponents??) -> RemindersKeys.DueDateUndoResult {
+            RemindersKeys.undoResult(saveError: nil, readBack: .some(today930), old: today930, calendar: calendar, startBack: startBack, start: moved)
+        }
+
+        #expect(refusal(start: jan930) == nil)
+        #expect(refusal(start: other) == "Its date changed since; it is left as it is")
+        #expect(result(startBack: .some(today930)) == .undone(RemindersKeys.describeDue(today930, calendar: calendar)))
+        #expect(result(startBack: .some(jan930)) == .mayHaveChanged("Reminders kept another date"))
+        #expect(result(startBack: nil) == .mayHaveChanged("The old date couldn't be read back"))
+        // No start moved: the start date isn't looked at.
+        #expect(RemindersKeys.dueDateUndoRefusal(.init(listName: "Work", due: jan930, start: other), written: jan930) == nil)
+    }
+
+    /// A refused row whose reminder already has the date typed says the date is set and the
+    /// window hasn't caught up, not "Due Date not set" (David, 2026-12-14).
+    @Test func aDateAlreadySetSaysTheWindowHasntCaughtUp() {
+        let jan930 = DateComponents(year: 2027, month: 1, day: 14, hour: 9, minute: 30)
+        let today930 = DateComponents(year: 2026, month: 12, day: 14, hour: 9, minute: 30)
+        let when = "Thu, Jan 14 (its time kept)"
+        let already = RemindersKeys.rowDiffersResult(.init(listName: "Work", due: jan930), wanted: jan930, when: when)
+        #expect(already == .alreadySet(when))
+        let (title, subtitle) = RemindersKeys.typedDueDateToast(already)
+        #expect(title == "Due Date: \(when)")
+        #expect(subtitle == "Already set. Reminders' window hasn't caught up yet")
+        #expect(!RemindersKeys.logLine(already).contains("Jan"))
+        #expect(RemindersKeys.rowDiffersResult(.init(listName: "Work", due: today930), wanted: jan930, when: when) == .notSet(RemindersKeys.rowDiffers))
+        #expect(RemindersKeys.typedDueDateToast(.notSet(RemindersKeys.rowDiffers)).0 == "Due Date not set")
+    }
+
+    /// The date typed is already the due date: nothing is written, and the toast says why
+    /// the row may not show it (review of e8026d6: the reminder from 2026-12-14, due Jan 14
+    /// with its start left on Today, got a false "set").
+    @Test func aDueDateAlreadyThereIsNotWrittenAgain() {
+        let jan930 = DateComponents(year: 2027, month: 1, day: 14, hour: 9, minute: 30)
+        let today930 = DateComponents(year: 2026, month: 12, day: 14, hour: 9, minute: 30)
+        let when = "Thu, Jan 14 (its time kept)"
+        func already(start: DateComponents?, due: DateComponents? = jan930) -> RemindersKeys.TypedDueDateResult? {
+            RemindersKeys.alreadyHas(.init(listName: "Work", due: due, start: start), wanted: jan930, when: when)
+        }
+        #expect(already(start: nil) == .alreadySet(when))
+        #expect(already(start: jan930) == .alreadySet(when))
+        #expect(already(start: today930) == .startShown(when))
+        #expect(already(start: nil, due: today930) == nil)
+        let (title, subtitle) = RemindersKeys.typedDueDateToast(.startShown(when))
+        #expect(title == "Due Date: \(when)")
+        #expect(subtitle == "Already set. Its row shows its start date: change that in Reminders")
+        #expect(!RemindersKeys.logLine(.startShown(when)).contains("Jan"))
+    }
+
+    /// The read-back checks both dates: the start written, or the start left alone.
+    @Test func theReadBackChecksBothDates() {
+        let jan930 = DateComponents(year: 2027, month: 1, day: 14, hour: 9, minute: 30)
+        let today930 = DateComponents(year: 2026, month: 12, day: 14, hour: 9, minute: 30)
+        #expect(RemindersKeys.readBackMatches((jan930, jan930), due: jan930, start: jan930))
+        #expect(RemindersKeys.readBackMatches((jan930, nil), due: jan930, start: nil))
+        #expect(!RemindersKeys.readBackMatches((jan930, today930), due: jan930, start: jan930))
+        #expect(!RemindersKeys.readBackMatches((jan930, jan930), due: jan930, start: nil))
+        #expect(!RemindersKeys.readBackMatches((today930, jan930), due: jan930, start: jan930))
+        #expect(!RemindersKeys.readBackMatches(nil, due: jan930, start: nil))
+        // u: a moved start date cleared since doesn't read back as put back.
+        let moved = RemindersKeys.StartMove(old: today930, written: jan930)
+        #expect(RemindersKeys.undoResult(saveError: nil, readBack: .some(today930), old: today930, calendar: SnoozeTimeTests.calendar,
+                                         startBack: .some(nil), start: moved) == .mayHaveChanged("Reminders kept another date"))
+    }
+
     @Test func typedDateLogLinesHoldNoDate() {
         let results: [RemindersKeys.TypedDueDateResult] = [.set("Fri, Nov 20 at 2:00 PM"), .notSet("The selection changed"),
                                                            .restored("Reminders kept another date"), .mayHaveChanged("The new date couldn't be read back")]
