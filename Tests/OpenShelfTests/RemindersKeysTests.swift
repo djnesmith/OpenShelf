@@ -257,11 +257,153 @@ struct RemindersKeysTests {
     final class Calls {
         var actions: [RemindersKeys.Action] = []
         var escapes: [RemindersKeys.EscapePlan] = []
+        var firstSelected: [String] = []
     }
 
     func takes(_ event: CGEvent, focus: RemindersKeys.Focus?, ownPanel: Bool = false, helpOpen: Bool = false, calls: Calls) -> Bool {
         RemindersKeyTap().takes(type: .keyDown, event: event, ownPanelHasKeyboard: ownPanel, helpIsOpen: helpOpen, closeHelp: {},
-                                focus: { focus }, perform: { calls.actions.append($0) }, escape: { calls.escapes.append($0) })
+                                focus: { focus }, perform: { calls.actions.append($0) }, escape: { calls.escapes.append($0) },
+                                selectFirst: { calls.firstSelected.append($0) }, moveFocus: { _ in focus })
+    }
+
+    /// With no reminder selected and focus on the sidebar or the window (after Command-Tab
+    /// back), j or k selects the first reminder of the list shown (David, 2026-12-14: "a
+    /// select first reminder"; keys.log 23:12:51Z: "focus is the sidebar ... window list
+    /// selected 0" for 10 keys). Every other key passes there. Typing never gets here: a
+    /// list rename, a title, notes and search each have a text field focused.
+    static var sidebarNothingSelected: RemindersKeys.Focus {
+        var focus = inList
+        focus.isReminderList = false
+        focus.isSidebar = true
+        focus.selectedCount = 1
+        focus.windowListSelected = 0
+        return focus
+    }
+
+    @Test func jOrKWithNothingSelectedSelectsTheFirstReminder() {
+        let sidebar = Self.sidebarNothingSelected
+        var window = sidebar
+        window.role = "AXWindow"
+        window.isSidebar = false
+        window.selectedCount = 0
+        for focus in [sidebar, window] {
+            #expect(RemindersKeys.selectsFirstReminder(focus, modifiers: [], key: "j"))
+            #expect(RemindersKeys.selectsFirstReminder(focus, modifiers: [], key: "k"))
+            for other in ["x", "e", "b", "u", "g", "G", "c", "s", "0", "?"] as [Character] {
+                #expect(!RemindersKeys.selectsFirstReminder(focus, modifiers: [], key: other))
+            }
+            #expect(!RemindersKeys.selectsFirstReminder(focus, modifiers: .shift, key: "j"))
+            #expect(!RemindersKeys.selectsFirstReminder(focus, modifiers: .other, key: "j"))
+        }
+        // The list's selection can't be read: j passes, on the window every key passes.
+        for focus in [sidebar, window] {
+            var unread = focus
+            unread.windowListUnread = true
+            #expect(!RemindersKeys.selectsFirstReminder(unread, modifiers: [], key: "j"))
+        }
+        var unreadWindow = window
+        unreadWindow.windowListUnread = true
+        unreadWindow.windowListSelected = 0
+        #expect(RemindersKeys.refusal(unreadWindow, modifiers: []) == "the window's reminder list can't be read")
+        // A reminder selected: the sidebar passes as before; the window has its own rule.
+        var selected = sidebar
+        selected.windowListSelected = 1
+        #expect(!RemindersKeys.selectsFirstReminder(selected, modifiers: [], key: "j"))
+        // Never while typing or in a dialog.
+        for role in ["AXTextField", "AXTextArea", "AXOutline", "AXTable", "AXButton", nil] as [String?] {
+            var typing = sidebar
+            typing.role = role
+            typing.isSidebar = false
+            #expect(!RemindersKeys.selectsFirstReminder(typing, modifiers: [], key: "j"))
+        }
+        var search = sidebar
+        search.role = "AXTextField"
+        search.subrole = "AXSearchField"
+        #expect(!RemindersKeys.selectsFirstReminder(search, modifiers: [], key: "j"))
+        var editable = sidebar
+        editable.isEditable = true
+        #expect(!RemindersKeys.selectsFirstReminder(editable, modifiers: [], key: "j"))
+        var sheet = sidebar
+        sheet.hasSheetOrPopover = true
+        #expect(!RemindersKeys.selectsFirstReminder(sheet, modifiers: [], key: "j"))
+        var dialog = sidebar
+        dialog.windowIsStandard = false
+        #expect(!RemindersKeys.selectsFirstReminder(dialog, modifiers: [], key: "j"))
+        var behind = sidebar
+        behind.hasKeyboard = false
+        #expect(!RemindersKeys.selectsFirstReminder(behind, modifiers: [], key: "j"))
+        #expect(!RemindersKeys.selectsFirstReminder(nil, modifiers: [], key: "j"))
+    }
+
+    @Test func theTapTakesJOnTheSidebarAndPassesTheRest() {
+        let calls = Calls()
+        #expect(takes(Self.key("j"), focus: Self.sidebarNothingSelected, calls: calls))
+        #expect(takes(Self.key("k"), focus: Self.sidebarNothingSelected, calls: calls))
+        #expect(!takes(Self.key("x"), focus: Self.sidebarNothingSelected, calls: calls))
+        #expect(!takes(Self.key("w"), focus: Self.sidebarNothingSelected, calls: calls))
+        #expect(calls.firstSelected == ["j", "k"])
+        #expect(calls.actions.isEmpty)
+        // In the reminder list j moves, as before.
+        #expect(takes(Self.key("j"), focus: Self.inList, calls: calls))
+        #expect(calls.actions == [.next])
+        #expect(calls.firstSelected == ["j", "k"])
+    }
+
+    /// Typing a list's name in the sidebar (type-to-select): a j or k right after another key
+    /// goes to Reminders, and after j or k has selected the first reminder the next key
+    /// within the pause goes to Reminders too ("keep": k, then e must not complete it).
+    @Test func typingAListNameInTheSidebarIsNotTaken() {
+        let calls = Calls()
+        let tap = RemindersKeyTap()
+        var at = Date(timeIntervalSince1970: 1000)
+        var focusNow = Self.sidebarNothingSelected
+        func takes(_ text: String, flags: CGEventFlags = []) -> Bool {
+            tap.takes(type: .keyDown, event: Self.key(text, flags: flags), ownPanelHasKeyboard: false, helpIsOpen: false, closeHelp: {},
+                      focus: { focusNow }, perform: { calls.actions.append($0) }, escape: { calls.escapes.append($0) },
+                      selectFirst: { calls.firstSelected.append($0) }, moveFocus: { _ in focusNow }, now: { at })
+        }
+        var lines: [String] = []
+        tap.note = { lines.append($0) }
+        // "wok": w and o go to Reminders; k 0.3 s later is part of the name.
+        #expect(!takes("w"))
+        at += 0.3
+        #expect(!takes("o"))
+        at += 0.3
+        #expect(!takes("k"))
+        #expect(calls.firstSelected.isEmpty)
+        #expect(lines.last == "key passed: j or k right after another key (a list's name being typed?)")
+        // On the window there is no name to type: j right after another key selects first.
+        var window = Self.sidebarNothingSelected
+        window.role = "AXWindow"
+        window.isSidebar = false
+        focusNow = window
+        at += 0.3
+        #expect(!takes("w"))
+        at += 0.3
+        #expect(takes("j"))
+        #expect(calls.firstSelected == ["j"])
+        calls.firstSelected = []
+        focusNow = Self.sidebarNothingSelected
+        // After a pause, k selects the first reminder; the list then has the keyboard.
+        at += 1.5
+        #expect(takes("k"))
+        #expect(calls.firstSelected == ["k"])
+        focusNow = Self.inList
+        // "keep": e 0.2 s later goes to Reminders, j still moves.
+        at += 0.2
+        #expect(!takes("e"))
+        #expect(!takes("x"))
+        #expect(takes("j"))
+        #expect(calls.actions == [.next])
+        // After the pause, e completes as usual.
+        at += 1.1
+        #expect(takes("e"))
+        #expect(calls.actions == [.next, .complete])
+        // ⌃N is j: it selects the first reminder too.
+        focusNow = Self.sidebarNothingSelected
+        at += 2
+        #expect(takes("\u{0E}", flags: .maskControl))
+        #expect(calls.firstSelected == ["k", "j"])
     }
 
     @Test func tapTakesKeysInTheListAndPassesTyping() {
@@ -289,7 +431,7 @@ struct RemindersKeysTests {
         var focus: RemindersKeys.Focus? = Self.inList
         func takes(_ event: CGEvent) -> Bool {
             tap.takes(type: .keyDown, event: event, ownPanelHasKeyboard: false, helpIsOpen: false, closeHelp: {},
-                      focus: { focus }, perform: { calls.actions.append($0) }, escape: { calls.escapes.append($0) })
+                      focus: { focus }, perform: { calls.actions.append($0) }, escape: { calls.escapes.append($0) }, selectFirst: { calls.firstSelected.append($0) }, moveFocus: { _ in focus })
         }
         #expect(takes(Self.key("g")))
         #expect(takes(Self.key("t")))
@@ -322,7 +464,7 @@ struct RemindersKeysTests {
         var focus: RemindersKeys.Focus? = Self.inList
         func takes(_ event: CGEvent) -> Bool {
             tap.takes(type: .keyDown, event: event, ownPanelHasKeyboard: false, helpIsOpen: false, closeHelp: {},
-                      focus: { focus }, perform: { calls.actions.append($0) }, escape: { _ in })
+                      focus: { focus }, perform: { calls.actions.append($0) }, escape: { _ in }, selectFirst: { calls.firstSelected.append($0) }, moveFocus: { _ in focus })
         }
         let held = Self.key("c")
         held.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
@@ -799,7 +941,7 @@ struct RemindersKeysTests {
         let tap = RemindersKeyTap()
         func takes(_ event: CGEvent) -> Bool {
             tap.takes(type: .keyDown, event: event, ownPanelHasKeyboard: false, helpIsOpen: false, closeHelp: {},
-                      focus: { emptied }, undoWaiting: { waiting }, perform: { calls.actions.append($0) }, escape: { calls.escapes.append($0) })
+                      focus: { emptied }, undoWaiting: { waiting }, perform: { calls.actions.append($0) }, escape: { calls.escapes.append($0) }, selectFirst: { calls.firstSelected.append($0) }, moveFocus: { _ in emptied })
         }
         #expect(takes(Self.key("u")))
         #expect(takes(Self.key("z")))
@@ -1069,21 +1211,25 @@ struct RemindersKeysTests {
         #expect(RemindersKeys.refusal(sidebar, modifiers: [], landing: true) == "focus is the sidebar")
 
         // The tap: j, k and g t on the window are taken while landing, and pass otherwise.
+        var at = Date(timeIntervalSince1970: 1000)
         let calls = Calls()
         var landing = true
         let tap = RemindersKeyTap()
         func takes(_ event: CGEvent) -> Bool {
             tap.takes(type: .keyDown, event: event, ownPanelHasKeyboard: false, helpIsOpen: false, closeHelp: {},
                       focus: { window }, undoWaiting: { false }, landing: { landing },
-                      perform: { calls.actions.append($0) }, escape: { calls.escapes.append($0) })
+                      perform: { calls.actions.append($0) }, escape: { calls.escapes.append($0) }, selectFirst: { calls.firstSelected.append($0) }, moveFocus: { _ in window }, now: { at })
         }
         #expect(takes(Self.key("j")))
         #expect(takes(Self.key("k")))
         #expect(takes(Self.key("g")))
         #expect(takes(Self.key("t")))
         landing = false
-        #expect(!takes(Self.key("j")))
+        // Not landing, nothing selected: j selects the first reminder (David, 2026-12-14).
+        #expect(takes(Self.key("j")))
+        #expect(calls.firstSelected == ["j"])
         #expect(calls.actions == [.next, .previous, .goTo("Today")])
+        at += 2
 
         // Only the moves and the g lists wait; any other key on the window goes to Reminders.
         landing = true
@@ -1313,7 +1459,7 @@ struct RemindersKeysTests {
         typing.role = "AXTextField"
         for letter in ["e", "x", "j", "u"] {
             _ = tap.takes(type: .keyDown, event: Self.key(letter), ownPanelHasKeyboard: false, helpIsOpen: false, closeHelp: {},
-                          focus: { typing }, perform: { _ in }, escape: { _ in })
+                          focus: { typing }, perform: { _ in }, escape: { _ in }, selectFirst: { _ in Issue.record("no first reminder here") }, moveFocus: { _ in typing })
         }
         #expect(lines.count == 1)
         #expect(lines.allSatisfy { !$0.contains("key e") && !$0.contains("key x") })

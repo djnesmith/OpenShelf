@@ -132,6 +132,8 @@ enum RemindersKeys {
         /// of them is being edited (its QuickBar shows).
         var windowListSelected: Int = 0
         var windowListEditing: Bool = false
+        /// The window's reminder list was found but its selection can't be read: keys pass.
+        var windowListUnread: Bool = false
     }
 
     /// Why a key goes to Reminders, or nil when it is taken. Taken while the reminders
@@ -157,6 +159,7 @@ enum RemindersKeys {
         // land) stays there until a click (keys.log, 2026-12-14). With a reminder selected in
         // its list the key is taken and the list gets the keyboard (`listIfStillAllowed`).
         // Typing never reaches here: a title, notes or search has a text field focused.
+        if focus.role == "AXWindow", focus.windowListUnread { return "the window's reminder list can't be read" }
         if focus.role == "AXWindow", focus.windowListSelected > 0 {
             return focus.windowListEditing ? "a reminder is being edited" : nil
         }
@@ -165,6 +168,27 @@ enum RemindersKeys {
         guard focus.isReminderList else { return focus.isSidebar ? "focus is the sidebar" : "focus is not the reminder list" }
         return nil
     }
+
+    /// j or k with no reminder selected, focus on the sidebar or the window itself (after
+    /// Command-Tab back, keys.log 2026-12-14 23:12:51Z: "focus is the sidebar", "window list
+    /// selected 0"): the key is taken and the first reminder of the list shown is selected
+    /// (David, 2026-12-14: "a select first reminder"). Every other key passes there. A title
+    /// being typed has a text field focused (Check Reminders look 3), not the sidebar or the
+    /// window; a list rename and notes are taken to be the same (not looked at). Typing a
+    /// list's name in the sidebar is kept apart by `typeSelectPause`.
+    static func selectsFirstReminder(_ focus: Focus?, modifiers: MailKeys.Modifiers, key: Character) -> Bool {
+        guard key == "j" || key == "k", modifiers.isEmpty, let focus, focus.hasKeyboard, !focus.hasSheetOrPopover,
+              focus.windowIsStandard, !focus.isEditable else { return false }
+        let outsideTheList = focus.role == "AXWindow" || (focus.role == "AXOutline" && focus.isSidebar)
+        return outsideTheList && focus.windowListSelected == 0 && !focus.windowListUnread
+    }
+
+    /// The sidebar selects a list by its typed name (type-to-select, AppKit's default for an
+    /// outline; not checked in Reminders). A j or k within this long of a key that went to
+    /// Reminders is part of a name and passes; and after j or k has selected the first
+    /// reminder, any other key within this long passes, so "keep" can't complete it with
+    /// its e. Seconds.
+    static let typeSelectPause: TimeInterval = 1
 
     /// Keys that act on the selected reminders. With none selected, Reminders turns their
     /// menu items off or hides them (Check Reminders look 4), so the key says "Nothing
