@@ -1295,6 +1295,16 @@ struct RemindersKeysTests {
         #expect(calls.actions == [.delete, .next])
     }
 
+    /// j, k, g g and G that find no row say why in keys.log, with row numbers and no title
+    /// (2026-12-14 23:02:43Z: j was taken and nothing moved, with no line).
+    @Test func aMoveThatFindsNoRowSaysWhy() {
+        #expect(RemindersKeys.noTargetReason(current: 4, step: 1, count: 45) == "no row after row 5 of 45 reads as a reminder")
+        #expect(RemindersKeys.noTargetReason(current: 4, step: -1, count: 45) == "no row before row 5 of 45 reads as a reminder")
+        #expect(RemindersKeys.noTargetReason(current: nil, step: 1, count: 45) == "no row of 45 reads as a reminder")
+        #expect(RemindersKeys.noTargetReason(current: 44, step: 1, count: 45) == "no row after row 45 of 45 reads as a reminder")
+        #expect(RemindersKeys.noTargetReason(current: nil, step: 1, count: 0) == "the list has no rows")
+    }
+
     @Test func passedKeysAreLoggedOnceAMinuteWithoutTheKey() {
         var lines: [String] = []
         let tap = RemindersKeyTap()

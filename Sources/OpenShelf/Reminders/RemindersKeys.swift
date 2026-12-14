@@ -750,6 +750,15 @@ enum RemindersKeys {
         return nil
     }
 
+    /// Why j, k, g g or G found no row to select, for keys.log (row numbers from 1, no title).
+    /// It used to return without a word (keys.log, 2026-12-14 23:02:43Z: j taken, nothing
+    /// moved, no line).
+    static func noTargetReason(current: Int?, step: Int, count: Int) -> String {
+        guard count > 0 else { return "the list has no rows" }
+        guard let current else { return "no row of \(count) reads as a reminder" }
+        return "no row \(step > 0 ? "after" : "before") row \(current + 1) of \(count) reads as a reminder"
+    }
+
     /// When an OpenShelf key lands on a list, its first reminder is selected (as g g) only
     /// when the selection reads as empty: a selected row is left, and so is a selection
     /// that can't be read.

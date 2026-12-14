@@ -211,6 +211,17 @@ enum RemindersKeyActions {
     }
 
     /// The outline's rows; nil when they can't be read.
+    /// The rows of `outline`, or nil with why in keys.log under `name` (a key, never a title).
+    static func readRows(_ outline: AXUIElement, _ name: String) -> [AXUIElement]? {
+        var value: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(outline, kAXRowsAttribute as CFString, &value)
+        guard result == .success, let rows = value as? [AXUIElement] else {
+            KeysLog.note("reminders: \(name): nothing selected, the rows can't be read (AXError \(result.rawValue))")
+            return nil
+        }
+        return rows
+    }
+
     static func rows(_ outline: AXUIElement) -> [AXUIElement]? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(outline, kAXRowsAttribute as CFString, &value) == .success else { return nil }
@@ -352,8 +363,12 @@ enum RemindersKeyActions {
             return
         }
         guard let list = listIfStillAllowed() else { return }
-        if RemindersKeys.needsSelection(action), (selectedRows(list) ?? []).isEmpty {
-            return say("Nothing selected", "Select a reminder first")
+        if RemindersKeys.needsSelection(action) {
+            guard let selected = selectedRows(list) else {
+                KeysLog.note("reminders: \(action): not done, the selection can't be read")
+                return say("Nothing done", "Reminders' list can't be read")
+            }
+            if selected.isEmpty { return say("Nothing selected", "Select a reminder first") }
         }
         switch action {
         case .next: move(list, by: 1)
@@ -384,9 +399,12 @@ enum RemindersKeyActions {
     }
 
     static func move(_ list: AXUIElement, by step: Int) {
-        guard let rows = rows(list) else { return }
+        let name = step > 0 ? "j" : "k"
+        guard let rows = readRows(list, name) else { return }
         let current = selectedRows(list)?.first.flatMap { row in rows.firstIndex { CFEqual($0, row) } }
-        guard let target = RemindersKeys.targetRow(current: current, step: step, count: rows.count, isReminder: { isReminderRow(rows[$0]) }) else { return }
+        guard let target = RemindersKeys.targetRow(current: current, step: step, count: rows.count, isReminder: { isReminderRow(rows[$0]) }) else {
+            return KeysLog.note("reminders: \(name): nothing selected, \(RemindersKeys.noTargetReason(current: current, step: step, count: rows.count))")
+        }
         let result = AXUIElementSetAttributeValue(list, kAXSelectedRowsAttribute as CFString, [rows[target]] as CFArray)
         AXUIElementPerformAction(rows[target], "AXScrollToVisible" as CFString)
         KeysLog.note("reminders: \(step > 0 ? "j" : "k"): row \(target + 1) of \(rows.count), \(result == .success ? "selected" : "AXError \(result.rawValue)")")
@@ -396,7 +414,9 @@ enum RemindersKeyActions {
     /// (g g's row). Only the selection and focus change, as j and k do.
     static func landOn(_ list: AXUIElement) {
         AXUIElementSetAttributeValue(list, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-        guard RemindersKeys.selectsFirstOnLanding(selected: selectedRows(list)?.count) else { return }
+        let selected = selectedRows(list)?.count
+        if selected == nil { KeysLog.note("reminders: landed on a list: its selection can't be read; left as it is") }
+        guard RemindersKeys.selectsFirstOnLanding(selected: selected) else { return }
         selectEnd(list, last: false)
         KeysLog.note("reminders: landed on a list: first reminder \((selectedRows(list) ?? []).isEmpty ? "not selected" : "selected")")
     }
@@ -474,22 +494,29 @@ enum RemindersKeyActions {
 
     /// g g and G: the first or last reminder.
     static func selectEnd(_ list: AXUIElement, last: Bool) {
-        guard let rows = rows(list),
-              let target = RemindersKeys.targetRow(current: nil, step: last ? -1 : 1, count: rows.count, isReminder: { isReminderRow(rows[$0]) }) else { return }
+        let name = last ? "G" : "g g"
+        guard let rows = readRows(list, name) else { return }
+        guard let target = RemindersKeys.targetRow(current: nil, step: last ? -1 : 1, count: rows.count, isReminder: { isReminderRow(rows[$0]) }) else {
+            return KeysLog.note("reminders: \(name): nothing selected, \(RemindersKeys.noTargetReason(current: nil, step: last ? -1 : 1, count: rows.count))")
+        }
         AXUIElementSetAttributeValue(list, kAXSelectedRowsAttribute as CFString, [rows[target]] as CFArray)
         AXUIElementPerformAction(rows[target], "AXScrollToVisible" as CFString)
     }
 
     static func escape(_ plan: RemindersKeys.EscapePlan) {
-        guard let app = app(), let focused = AXMenuNode.element(app, kAXFocusedUIElementAttribute) else { return }
+        guard let app = app(), let focused = AXMenuNode.element(app, kAXFocusedUIElementAttribute) else {
+            return KeysLog.note("reminders: Esc: nothing done, focus can't be read")
+        }
         switch plan {
         case .pass:
             return
         case .clearSelection:
-            guard outlineKind(focused) == .reminders else { return }
+            guard outlineKind(focused) == .reminders else { return KeysLog.note("reminders: Esc: nothing done, focus moved off the reminder list") }
             AXUIElementSetAttributeValue(focused, kAXSelectedRowsAttribute as CFString, [] as CFArray)
         case .focusList:
-            guard let window = AXMenuNode.element(app, kAXFocusedWindowAttribute), let list = reminderList(in: window, depth: 0) else { return }
+            guard let window = AXMenuNode.element(app, kAXFocusedWindowAttribute), let list = reminderList(in: window, depth: 0) else {
+                return KeysLog.note("reminders: Esc: no reminder list to go to")
+            }
             landOn(list)
         case .leaveSearch:
             leaveSearch()
@@ -624,6 +651,7 @@ enum RemindersKeyActions {
     static func delete(_ list: AXUIElement) {
         guard !deleting else { return }
         guard let app = app(), let rowsBefore = rows(list), let selected = selectedRows(list) else {
+            KeysLog.note("reminders: x: not deleted, Reminders' list can't be read")
             return say("Not deleted", "Reminders' list can't be read")
         }
         guard !selected.isEmpty else { return say("Nothing selected", "Select a reminder first") }
@@ -653,7 +681,11 @@ enum RemindersKeyActions {
     /// b: the prompt opens only with a reminder selected; the choice is pressed only if the
     /// rule still holds then.
     static func askDueDate(_ list: AXUIElement) {
-        guard let selected = selectedRows(list), !selected.isEmpty else { return say("Nothing selected", "Select a reminder first", image: "calendar") }
+        guard let selected = selectedRows(list) else {
+            KeysLog.note("reminders: b: not opened, the selection can't be read")
+            return say("Due Date not opened", "Reminders' list can't be read", image: "calendar")
+        }
+        guard !selected.isEmpty else { return say("Nothing selected", "Select a reminder first", image: "calendar") }
         // A typed date is for the one reminder selected now: its row and its title, kept in
         // memory only, to check it is still the same reminder before anything is written.
         let rowAtOpen = selected.count == 1 ? selected[0] : nil
