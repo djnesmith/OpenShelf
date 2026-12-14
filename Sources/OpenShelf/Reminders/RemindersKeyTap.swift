@@ -645,8 +645,9 @@ enum RemindersKeyActions {
 
     /// A typed date, written through EventKit (David's pick, 2026-12-07, via orc: "Apple's
     /// Reminders data interface ... one direct write, exact read-back, works in any list").
-    /// Only the selected reminder's dueDateComponents are read and written, and its
-    /// startDateComponents when they were the old due date (`RemindersKeys.movedStart`).
+    /// Only the selected reminder's dueDateComponents and startDateComponents are read and
+    /// written: the start always (EventKit adds one left out), moved only when it was the old
+    /// due date (`RemindersKeys.startWritten`).
     /// Order: the same row and title as when the prompt opened; the row not being edited;
     /// Reminders access; the one open reminder with that title (`RemindersKeys.matchSelected`);
     /// write; read back from a fresh store; on a mismatch the old date is put back and read
@@ -700,32 +701,34 @@ enum RemindersKeyActions {
         guard let reminder else { return .notSet("Reminders' data has no reminder with this title") }
         if let already = RemindersKeys.alreadyHas(candidates[0], wanted: wanted, when: when) { return already }
         let oldStart = reminder.startDateComponents
-        let start = RemindersKeys.movedStart(oldStart, oldDue: old, newDue: wanted)
-        // A start date left alone is read back too: it must still be what it was.
-        func landed(_ read: (due: DateComponents?, start: DateComponents?)?, due: DateComponents?, start moved: DateComponents?) -> Bool {
-            RemindersKeys.readBackMatches(read, due: due, start: moved ?? oldStart)
-        }
+        // Always written, so EventKit adds no start date of its own; read back with the due date.
+        let newStart = RemindersKeys.startWritten(oldStart, oldDue: old, newDue: wanted)
+        let moves = !RemindersKeys.startMatches(newStart, oldStart)
 
-        if let error = RemindersDueDate.save(reminder, due: wanted, start: start?.written) {
+        if let error = RemindersDueDate.save(reminder, due: wanted, start: newStart) {
             step("save: \(error)")
             return .notSet("Reminders didn't take the date (\(error))")
         }
         // Read back from Reminders' data by a new store: nil when it can't be read.
         let readBack = RemindersDueDate.freshDates(of: reminder)
-        let wrote = landed(readBack, due: wanted, start: start?.written)
-        step("saved\(start == nil ? "" : " with its start date"); read back \(readBack == nil ? "unread" : wrote ? "matches" : "differs")")
-        if wrote {
-            dueDateUndo = RemindersKeys.DueDateUndo(reminderID: reminder.calendarItemIdentifier, old: old, written: wanted, setAt: .now, start: start)
+        let differs = RemindersKeys.readBackDiffers(readBack, due: wanted, start: newStart)
+        step("saved\(moves ? " with its start date" : ""); read back \(differs.map { "differs: \($0)" } ?? "matches")")
+        if differs == nil {
+            dueDateUndo = RemindersKeys.DueDateUndo(reminderID: reminder.calendarItemIdentifier, old: old, written: wanted, setAt: .now,
+                                                   oldStart: oldStart, writtenStart: newStart)
             return .set(when)
         }
 
         // A mismatch: the old dates go back, read back the same way.
         let what = readBack == nil ? "The new date couldn't be read back" : "Reminders kept another date"
-        if let error = RemindersDueDate.save(reminder, due: old, start: start?.old) {
+        if let error = RemindersDueDate.save(reminder, due: old, start: oldStart) {
             step("restore: \(error)")
             return .mayHaveChanged(what)
         }
-        let back = landed(RemindersDueDate.freshDates(of: reminder), due: old, start: start?.old)
+        let backRead = RemindersDueDate.freshDates(of: reminder)
+        let backDiffers = RemindersKeys.readBackDiffers(backRead, due: old, start: oldStart)
+        let back = backDiffers == nil
+        if let backDiffers { step("restore read back differs: \(backDiffers)") }
         step("restored; read back \(back ? "matches" : "differs")")
         return back ? .restored(what) : .mayHaveChanged(what)
     }
@@ -760,14 +763,14 @@ enum RemindersKeyActions {
         if let refusal = await RemindersDueDate.access() { return .notUndone(refusal) }
         let reminder = RemindersDueDate.reminder(id: undo.reminderID)
         let now = reminder.map(RemindersDueDate.candidate)
-        if let refusal = RemindersKeys.dueDateUndoRefusal(now, written: undo.written, start: undo.start) {
+        if let refusal = RemindersKeys.dueDateUndoRefusal(now, written: undo.written, writtenStart: undo.writtenStart) {
             return .notUndone(refusal)
         }
         guard let reminder else { return .notUndone("Reminders' data no longer has this reminder") }
-        let error = RemindersDueDate.save(reminder, due: undo.old, start: undo.start?.old)
+        let error = RemindersDueDate.save(reminder, due: undo.old, start: undo.oldStart)
         let read = error == nil ? RemindersDueDate.freshDates(of: reminder) : nil
         return RemindersKeys.undoResult(saveError: error, readBack: read.map(\.due), old: undo.old, calendar: .current,
-                                        startBack: read.map(\.start), start: undo.start)
+                                        startBack: read.map(\.start), oldStart: undo.oldStart)
     }
 
     /// ⇧B: Reminders' own Edit › Mark Due Date As › None, which Reminders' own Undo (u)

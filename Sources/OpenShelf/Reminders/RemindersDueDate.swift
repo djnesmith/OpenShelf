@@ -3,8 +3,8 @@ import Foundation
 
 /// b's typed date through EventKit (David's pick, 2026-12-07): the one place OpenShelf
 /// touches Reminders' data. It reads reminders with the selected row's title and writes
-/// one reminder's dueDateComponents, and its startDateComponents when they were the old due
-/// date (`RemindersKeys.movedStart`); u puts back what it had. Nothing else: no title,
+/// one reminder's dueDateComponents and startDateComponents (the start moved only when it
+/// was the old due date, `RemindersKeys.startWritten`); u puts back both as they were. Nothing else: no title,
 /// notes, repeat, alarm, completion, list, create or delete.
 @MainActor
 enum RemindersDueDate {
@@ -62,20 +62,21 @@ enum RemindersDueDate {
                                        start: reminder.startDateComponents)
     }
 
-    /// Writes `due` (nil clears it), and `start` when given, and commits; nil on success,
-    /// else the error's code. A refused save leaves the reminder as it was, in Reminders and
-    /// in this store.
-    static func save(_ reminder: EKReminder, due: DateComponents?, start: DateComponents? = nil) -> String? {
+    /// Writes `due` and `start` (nil clears either) and commits; nil on success, else the
+    /// error's code. The start date is always written: left out, EventKit adds one equal to
+    /// the due date (probe, 2026-12-14). A refused save leaves the reminder as it was, in
+    /// Reminders and in this store.
+    static func save(_ reminder: EKReminder, due: DateComponents?, start: DateComponents?) -> String? {
         let before = reminder.dueDateComponents
         let startBefore = reminder.startDateComponents
         reminder.dueDateComponents = due
-        if let start { reminder.startDateComponents = start }
+        reminder.startDateComponents = start
         do {
             try store.save(reminder, commit: true)
             return nil
         } catch {
             reminder.dueDateComponents = before
-            if start != nil { reminder.startDateComponents = startBefore }
+            reminder.startDateComponents = startBefore
             let ns = error as NSError
             return "\(ns.domain == EKErrorDomain ? "EKError" : ns.domain) \(ns.code)"
         }

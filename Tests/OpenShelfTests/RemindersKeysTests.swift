@@ -571,9 +571,9 @@ struct RemindersKeysTests {
         let earlier = DateComponents(year: 2026, month: 12, day: 1, hour: 8, minute: 0)
 
         // start == due: both move, and the move is kept for u.
-        #expect(RemindersKeys.movedStart(today930, oldDue: today930, newDue: jan930) == .init(old: today930, written: jan930))
+        #expect(RemindersKeys.movedStart(today930, oldDue: today930, newDue: jan930) == jan930)
         // All day: both are days, and both move as days.
-        #expect(RemindersKeys.movedStart(todayAllDay, oldDue: todayAllDay, newDue: janAllDay) == .init(old: todayAllDay, written: janAllDay))
+        #expect(RemindersKeys.movedStart(todayAllDay, oldDue: todayAllDay, newDue: janAllDay) == janAllDay)
         // No start date: none is written.
         #expect(RemindersKeys.movedStart(nil, oldDue: today930, newDue: jan930) == nil)
         // A start date of its own: left as it is.
@@ -617,12 +617,11 @@ struct RemindersKeysTests {
         let today930 = DateComponents(year: 2026, month: 12, day: 14, hour: 9, minute: 30)
         let jan930 = DateComponents(year: 2027, month: 1, day: 14, hour: 9, minute: 30)
         let other = DateComponents(year: 2026, month: 12, day: 20, hour: 8, minute: 0)
-        let moved = RemindersKeys.StartMove(old: today930, written: jan930)
         func refusal(start: DateComponents?) -> String? {
-            RemindersKeys.dueDateUndoRefusal(.init(listName: "Work", due: jan930, start: start), written: jan930, start: moved)
+            RemindersKeys.dueDateUndoRefusal(.init(listName: "Work", due: jan930, start: start), written: jan930, writtenStart: jan930)
         }
         func result(startBack: DateComponents??) -> RemindersKeys.DueDateUndoResult {
-            RemindersKeys.undoResult(saveError: nil, readBack: .some(today930), old: today930, calendar: calendar, startBack: startBack, start: moved)
+            RemindersKeys.undoResult(saveError: nil, readBack: .some(today930), old: today930, calendar: calendar, startBack: startBack, oldStart: today930)
         }
 
         #expect(refusal(start: jan930) == nil)
@@ -630,8 +629,10 @@ struct RemindersKeysTests {
         #expect(result(startBack: .some(today930)) == .undone(RemindersKeys.describeDue(today930, calendar: calendar)))
         #expect(result(startBack: .some(jan930)) == .mayHaveChanged("Reminders kept another date"))
         #expect(result(startBack: nil) == .mayHaveChanged("The old date couldn't be read back"))
-        // No start moved: the start date isn't looked at.
-        #expect(RemindersKeys.dueDateUndoRefusal(.init(listName: "Work", due: jan930, start: other), written: jan930) == nil)
+        // A start date of its own, left alone, is still checked: changed since, u refuses.
+        #expect(RemindersKeys.dueDateUndoRefusal(.init(listName: "Work", due: jan930, start: other), written: jan930, writtenStart: other) == nil)
+        #expect(RemindersKeys.dueDateUndoRefusal(.init(listName: "Work", due: jan930, start: today930), written: jan930, writtenStart: other)
+                == "Its date changed since; it is left as it is")
     }
 
     /// A refused row whose reminder already has the date typed says the date is set and the
@@ -674,16 +675,73 @@ struct RemindersKeysTests {
     @Test func theReadBackChecksBothDates() {
         let jan930 = DateComponents(year: 2027, month: 1, day: 14, hour: 9, minute: 30)
         let today930 = DateComponents(year: 2026, month: 12, day: 14, hour: 9, minute: 30)
-        #expect(RemindersKeys.readBackMatches((jan930, jan930), due: jan930, start: jan930))
-        #expect(RemindersKeys.readBackMatches((jan930, nil), due: jan930, start: nil))
-        #expect(!RemindersKeys.readBackMatches((jan930, today930), due: jan930, start: jan930))
-        #expect(!RemindersKeys.readBackMatches((jan930, jan930), due: jan930, start: nil))
-        #expect(!RemindersKeys.readBackMatches((today930, jan930), due: jan930, start: jan930))
-        #expect(!RemindersKeys.readBackMatches(nil, due: jan930, start: nil))
+        #expect(nil == RemindersKeys.readBackDiffers((jan930, jan930), due: jan930, start: jan930))
+        #expect(nil == RemindersKeys.readBackDiffers((jan930, nil), due: jan930, start: nil))
+        #expect(nil != RemindersKeys.readBackDiffers((jan930, today930), due: jan930, start: jan930))
+        #expect(nil != RemindersKeys.readBackDiffers((jan930, jan930), due: jan930, start: nil))
+        #expect(nil != RemindersKeys.readBackDiffers((today930, jan930), due: jan930, start: jan930))
+        #expect(nil != RemindersKeys.readBackDiffers(nil, due: jan930, start: nil))
         // u: a moved start date cleared since doesn't read back as put back.
-        let moved = RemindersKeys.StartMove(old: today930, written: jan930)
         #expect(RemindersKeys.undoResult(saveError: nil, readBack: .some(today930), old: today930, calendar: SnoozeTimeTests.calendar,
-                                         startBack: .some(nil), start: moved) == .mayHaveChanged("Reminders kept another date"))
+                                         startBack: .some(nil), oldStart: today930) == .mayHaveChanged("Reminders kept another date"))
+    }
+
+    /// keys.log says which date read back wrong, never the date.
+    @Test func theReadBackSaysWhichDateDiffered() {
+        let jan = DateComponents(year: 2027, month: 1, day: 14)
+        let dec = DateComponents(year: 2026, month: 12, day: 14)
+        #expect(RemindersKeys.readBackDiffers((dec, jan), due: jan, start: jan) == "due date")
+        #expect(RemindersKeys.readBackDiffers((jan, dec), due: jan, start: jan) == "start date")
+        #expect(RemindersKeys.readBackDiffers((dec, dec), due: jan, start: jan) == "due and start dates")
+        #expect(RemindersKeys.readBackDiffers((jan, jan), due: jan, start: jan) == nil)
+        #expect(RemindersKeys.readBackDiffers(nil, due: jan, start: jan) == "unread")
+    }
+
+    /// EventKit keeps an all-day start date at 00:00 while the due date has no time
+    /// (probe, 2026-12-14): that start is the same day as the due date.
+    @Test func anAllDayStartAtMidnightIsTheDueDay() {
+        let day14 = DateComponents(year: 2026, month: 12, day: 14)
+        let midnight14 = DateComponents(year: 2026, month: 12, day: 14, hour: 0, minute: 0, second: 0)
+        let jan14 = DateComponents(year: 2027, month: 1, day: 14)
+        #expect(RemindersKeys.startMatches(midnight14, day14))
+        #expect(RemindersKeys.startMatches(day14, day14))
+        #expect(!RemindersKeys.startMatches(midnight14, jan14))
+        #expect(!RemindersKeys.startMatches(DateComponents(year: 2026, month: 12, day: 14, hour: 9, minute: 0), day14))
+        #expect(!RemindersKeys.startMatches(DateComponents(year: 2026, month: 12, day: 14, hour: 0, minute: 30), day14))
+        // A due date at midnight is a time, not a day: only an exact match.
+        #expect(!RemindersKeys.startMatches(day14, midnight14))
+        #expect(RemindersKeys.startMatches(nil, nil))
+        #expect(!RemindersKeys.startMatches(midnight14, nil))
+        // An all-day reminder's stored start moves with its due date.
+        #expect(RemindersKeys.movedStart(midnight14, oldDue: day14, newDue: jan14) == jan14)
+        // Its read-back: the start written as a day comes back at 00:00.
+        let jan14midnight = DateComponents(year: 2027, month: 1, day: 14, hour: 0, minute: 0, second: 0)
+        #expect(nil == RemindersKeys.readBackDiffers((jan14, jan14midnight), due: jan14, start: jan14))
+        #expect(RemindersKeys.alreadyHas(.init(listName: "Work", due: jan14, start: jan14midnight), wanted: jan14, when: "Thu, Jan 14") == .alreadySet("Thu, Jan 14"))
+    }
+
+    /// The start date written with a typed due date is always given: moved, or exactly as it
+    /// was, none included. EventKit adds a start date equal to the due date when it is left
+    /// out (probe, 2026-12-14), which left a reminder due Dec 14 and starting Jan 14.
+    @Test func theStartDateWrittenIsAlwaysGiven() {
+        let dec = DateComponents(year: 2026, month: 12, day: 14)
+        let jan = DateComponents(year: 2027, month: 1, day: 14)
+        let decMidnight = DateComponents(year: 2026, month: 12, day: 14, hour: 0, minute: 0, second: 0)
+        let other = DateComponents(year: 2026, month: 12, day: 1, hour: 8, minute: 0)
+        #expect(RemindersKeys.startWritten(nil, oldDue: dec, newDue: jan) == nil)
+        #expect(RemindersKeys.startWritten(other, oldDue: dec, newDue: jan) == other)
+        #expect(RemindersKeys.startWritten(decMidnight, oldDue: dec, newDue: jan) == jan)
+        // A start EventKit added, read back where none was written, is a failed write...
+        #expect(nil != RemindersKeys.readBackDiffers((jan, jan), due: jan, start: nil))
+        // ...and u, putting back "no start", checks it is gone.
+        #expect(RemindersKeys.undoResult(saveError: nil, readBack: .some(dec), old: dec, calendar: SnoozeTimeTests.calendar,
+                                         startBack: .some(jan), oldStart: nil) == .mayHaveChanged("Reminders kept another date"))
+        #expect(RemindersKeys.undoResult(saveError: nil, readBack: .some(dec), old: dec, calendar: SnoozeTimeTests.calendar,
+                                         startBack: .some(decMidnight), oldStart: decMidnight) == .undone(RemindersKeys.describeDue(dec, calendar: SnoozeTimeTests.calendar)))
+        // u refuses when the start date changed since, moved or not.
+        #expect(RemindersKeys.dueDateUndoRefusal(.init(listName: "Work", due: jan, start: other), written: jan, writtenStart: nil)
+                == "Its date changed since; it is left as it is")
+        #expect(RemindersKeys.dueDateUndoRefusal(.init(listName: "Work", due: jan, start: nil), written: jan, writtenStart: nil) == nil)
     }
 
     @Test func typedDateLogLinesHoldNoDate() {
@@ -1084,7 +1142,7 @@ struct RemindersKeysTests {
             RemindersKeys.DueDateUndo(reminderID: "id", old: old, written: written, setAt: setAt)
         }
         func refusal(_ due: DateComponents?, completed: Bool = false, repeats: Bool = false) -> String? {
-            RemindersKeys.dueDateUndoRefusal(.init(listName: "Home", completed: completed, repeats: repeats, due: due), written: written)
+            RemindersKeys.dueDateUndoRefusal(.init(listName: "Home", completed: completed, repeats: repeats, due: due), written: written, writtenStart: nil)
         }
 
         // Within the minute u puts the old date back, whatever is selected now: the
@@ -1098,18 +1156,18 @@ struct RemindersKeysTests {
 
         // The write back: date to date, none to date (back to none), date-only kept date-only.
         for old in [dateAndTime, dateOnly] {
-            #expect(RemindersKeys.undoResult(saveError: nil, readBack: .some(old), old: old, calendar: calendar)
+            #expect(RemindersKeys.undoResult(saveError: nil, readBack: .some(old), old: old, calendar: calendar, startBack: .some(nil), oldStart: nil)
                     == .undone(RemindersKeys.describeDue(old, calendar: calendar)))
         }
-        #expect(RemindersKeys.undoResult(saveError: nil, readBack: .some(nil), old: nil, calendar: calendar) == .undone("no date"))
+        #expect(RemindersKeys.undoResult(saveError: nil, readBack: .some(nil), old: nil, calendar: calendar, startBack: .some(nil), oldStart: nil) == .undone("no date"))
         // Date-only must not come back with a time, nor no date with one.
         #expect(RemindersKeys.undoResult(saveError: nil, readBack: .some(DateComponents(year: 2026, month: 11, day: 18, hour: 0, minute: 0)),
-                                         old: dateOnly, calendar: calendar) == .mayHaveChanged("Reminders kept another date"))
-        #expect(RemindersKeys.undoResult(saveError: nil, readBack: .some(dateOnly), old: nil, calendar: calendar)
+                                         old: dateOnly, calendar: calendar, startBack: .some(nil), oldStart: nil) == .mayHaveChanged("Reminders kept another date"))
+        #expect(RemindersKeys.undoResult(saveError: nil, readBack: .some(dateOnly), old: nil, calendar: calendar, startBack: .some(nil), oldStart: nil)
                 == .mayHaveChanged("Reminders kept another date"))
-        #expect(RemindersKeys.undoResult(saveError: nil, readBack: nil, old: dateOnly, calendar: calendar)
+        #expect(RemindersKeys.undoResult(saveError: nil, readBack: nil, old: dateOnly, calendar: calendar, startBack: .some(nil), oldStart: nil)
                 == .mayHaveChanged("The old date couldn't be read back"))
-        #expect(RemindersKeys.undoResult(saveError: "EKError 3", readBack: nil, old: dateOnly, calendar: calendar)
+        #expect(RemindersKeys.undoResult(saveError: "EKError 3", readBack: nil, old: dateOnly, calendar: calendar, startBack: .some(nil), oldStart: nil)
                 == .notUndone("Reminders didn't take the date (EKError 3)"))
 
         // The reminder still has the date written: it may be put back.
@@ -1121,7 +1179,7 @@ struct RemindersKeysTests {
         #expect(refusal(nil) == "Its date changed since; it is left as it is")
         #expect(refusal(written, completed: true) == "This reminder is completed")
         #expect(refusal(written, repeats: true) == "This reminder repeats")
-        #expect(RemindersKeys.dueDateUndoRefusal(nil, written: written) == "Reminders' data no longer has this reminder")
+        #expect(RemindersKeys.dueDateUndoRefusal(nil, written: written, writtenStart: nil) == "Reminders' data no longer has this reminder")
 
         // What the toast says was put back: date to date, date-only, and no date.
         #expect(RemindersKeys.describeDue(DateComponents(timeZone: calendar.timeZone, year: 2026, month: 11, day: 18, hour: 9, minute: 30), calendar: calendar)
