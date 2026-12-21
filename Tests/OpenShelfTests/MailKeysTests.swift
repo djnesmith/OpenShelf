@@ -426,7 +426,7 @@ struct MailKeysTests {
     @Test func escapePlanInOrder() {
         func plan(_ role: String? = "AXOutline", editable: Bool = false, inList: Bool = false, inViewer: Bool = true, selected: Int = 0,
                   sheet: Bool = false, menu: Bool = false, modifiers: MailKeys.Modifiers = [], focus: Bool = true) -> MailKeys.EscapePlan {
-            MailKeys.escapePlan(focusedRole: role, isEditable: editable, inMessageList: inList, inViewer: inViewer, selectedCount: selected,
+            MailKeys.escapePlan(focusedRole: role, focusedSubrole: nil, isEditable: editable, inMessageList: inList, inViewer: inViewer, selectedCount: selected,
                                 hasSheetOrPopover: sheet, menuOpen: menu, modifiers: modifiers, mailHasFocus: focus)
         }
         // The sidebar with a folder selected, the window after a g key, the reading pane.
@@ -453,6 +453,47 @@ struct MailKeysTests {
         #expect(plan(nil) == .pass)
         // Outside the viewer (a window of its own is closed before this is asked).
         #expect(plan("AXWebArea", inViewer: false) == .pass)
+    }
+
+    /// Esc in the viewer's search field, empty or not (the plan never reads the text):
+    /// the plan to leave it, and the Esc still passed on to Mail, which clears the search;
+    /// then the message list gets the keyboard (David, 2026-12-21). The focus move itself
+    /// needs the real app. A sheet, popover, menu, modifier, Mail not focused, a message
+    /// window, or a mailbox being renamed keeps Mail's Esc.
+    @Test func escapeInTheSearchFieldPlansToLeaveIt() {
+        func plan(role: String? = "AXTextField", subrole: String? = "AXSearchField", inViewer: Bool = true, sheet: Bool = false,
+                  menu: Bool = false, modifiers: MailKeys.Modifiers = [], focus: Bool = true) -> MailKeys.EscapePlan {
+            MailKeys.escapePlan(focusedRole: role, focusedSubrole: subrole, isEditable: true, inMessageList: false, inViewer: inViewer,
+                                selectedCount: 0, hasSheetOrPopover: sheet, menuOpen: menu, modifiers: modifiers, mailHasFocus: focus)
+        }
+        #expect(plan() == .leaveSearch)
+        #expect(plan(subrole: nil) == .pass)                // renaming a mailbox
+        #expect(plan(role: "AXTextArea") == .pass)
+        #expect(plan(inViewer: false) == .pass)             // a message window's find field
+        #expect(plan(sheet: true) == .pass)
+        #expect(plan(menu: true) == .pass)
+        #expect(plan(modifiers: .shift) == .pass)
+        #expect(plan(modifiers: .other) == .pass)
+        #expect(plan(focus: false) == .pass)
+
+        // The tap passes that Esc on to Mail and asks for the list after it; the other
+        // plans take the Esc; a held Esc passes and asks for nothing.
+        let esc = CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true)!
+        var e: [UniChar] = [0x1b]
+        esc.keyboardSetUnicodeString(stringLength: 1, unicodeString: &e)
+        func takes(_ planned: MailKeys.EscapePlan, event: CGEvent = esc) -> (Bool, [MailKeys.EscapePlan]) {
+            var asked: [MailKeys.EscapePlan] = []
+            let taken = MailKeyTap().takes(type: .keyDown, event: event, ownPanelHasKeyboard: false, focusAllows: { _, _ in true },
+                                           escapePlanner: { _ in planned }, windowToClose: { _ in nil }, escape: { asked.append($0) })
+            return (taken, asked)
+        }
+        #expect(takes(.leaveSearch) == (false, [.leaveSearch]))
+        #expect(takes(.focusList) == (true, [.focusList]))
+        #expect(takes(.clearSelection) == (true, [.clearSelection]))
+        #expect(takes(.pass) == (false, []))
+        let held = esc.copy()!
+        held.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        #expect(takes(.leaveSearch, event: held) == (false, []))
     }
 
     @MainActor final class FakeList: MailKeys.SelectableList {

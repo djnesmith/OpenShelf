@@ -116,11 +116,14 @@ final class MailKeyTap {
     }
 
     /// Whether the tap takes this key from Mail. False (the key goes to Mail) whenever in doubt.
-    /// `ownPanelHasKeyboard` and `focusAllows` are parameters for tests.
+    /// `ownPanelHasKeyboard`, `focusAllows`, `windowToClose` and `escape` are parameters for
+    /// tests; `escape` runs after the tap returns.
     func takes(type: CGEventType, event: CGEvent, ownPanelHasKeyboard: Bool = NSApp.keyWindow != nil,
                ownPanelName: @MainActor () -> String = MailKeyTap.keyWindowName,
                focusAllows: @MainActor (CGEvent, MailKeys.Outcome) -> Bool = MailKeyTap.focusAllows,
-               escapePlanner: @MainActor (CGEvent) -> MailKeys.EscapePlan = MailKeyTap.escapePlan) -> Bool {
+               escapePlanner: @MainActor (CGEvent) -> MailKeys.EscapePlan = MailKeyTap.escapePlan,
+               windowToClose: (@MainActor (CGEvent) -> AXUIElement?)? = nil,
+               escape: @escaping @MainActor (MailKeys.EscapePlan) -> Void = { plan in DispatchQueue.main.async { MainActor.assumeIsolated { MailKeyActions.escape(plan) } } }) -> Bool {
         // macOS turns a slow tap off; it is turned back on, and the key passes.
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
@@ -159,19 +162,17 @@ final class MailKeyTap {
             return true
         }
         if Date().timeIntervalSince(pendingSince) > MailKeys.prefixTimeout { pending = nil }
-        if key == MailKeys.escape, pending == nil, !ownPanelHasKeyboard, let window = closesMessageWindow(event) {
+        if key == MailKeys.escape, pending == nil, !ownPanelHasKeyboard, let window = (windowToClose ?? closesMessageWindow)(event) {
             // After the tap returns, so the key is gone before the window is closed.
             DispatchQueue.main.async { MainActor.assumeIsolated { MailKeyActions.close(window) } }
             return true
         }
         if key == MailKeys.escape, pending == nil {
             let plan = escapePlanner(event)
-            switch plan {
-            case .pass: return false
-            case .clearSelection: DispatchQueue.main.async { MainActor.assumeIsolated { MailKeyActions.clearSelection() } }
-            case .focusList: DispatchQueue.main.async { MainActor.assumeIsolated { MailKeyActions.backToList() } }
-            }
-            return true
+            guard plan != .pass else { return false }
+            escape(plan)
+            // In the search field the Esc still goes to Mail, which clears the search.
+            return plan != .leaveSearch
         }
         let outcome = MailKeys.outcome(for: key, pending: pending)
         pending = nil
@@ -256,13 +257,15 @@ final class MailKeyTap {
                 return AXUIElementCopyAttributeValue(item, kAXSelectedAttribute as CFString, &selected) == .success && (selected as? Bool) == true
             }
         } ?? true
+        let role = AXMenuNode.string(focused, kAXRoleAttribute)
+        let subrole = AXMenuNode.string(focused, kAXSubroleAttribute)
         let plan = MailKeys.escapePlan(
-            focusedRole: AXMenuNode.string(focused, kAXRoleAttribute), isEditable: (editable as? Bool) ?? false,
+            focusedRole: role, focusedSubrole: subrole, isEditable: (editable as? Bool) ?? false,
             inMessageList: inList, inViewer: inViewer, selectedCount: inList ? (messageList?.selectedRows.count ?? 0) : 0,
             hasSheetOrPopover: hasSheetOrPopover(app), menuOpen: menuOpen,
             modifiers: event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift, .maskSecondaryFn]).isEmpty ? [] : .other,
             mailHasFocus: MailMenu.hasKeyboardFocus())
-        if inViewer { KeysLog.note("Esc in the viewer (\(AXMenuNode.string(focused, kAXRoleAttribute) ?? "?"), in the list \(inList)): \(plan)") }
+        if inViewer { KeysLog.note("Esc in the viewer (\(role ?? "?")\(subrole.map { " \($0)" } ?? ""), in the list \(inList)): \(plan)") }
         return plan
     }
 
@@ -1029,28 +1032,73 @@ enum MailKeyActions {
         guard let window = AXMenuNode.element(app, kAXFocusedWindowAttribute) else { return }
         let facts = MailKeyTap.facts(window, app: app)
         let messageList = AXSelectableList.inViewer(window)?.list
-        func focusInList() -> Bool {
-            MailKeys.isInside(AXMenuNode.element(app, kAXFocusedUIElementAttribute), messageList,
-                              parent: { AXMenuNode.element($0, kAXParentAttribute) }, same: { CFEqual($0, $1) })
-        }
         let sendEnabled = MailKeys.sendIsOn(menuRead: MailMenu.menuBar() != nil, send: MailMenu.menuBar().flatMap { MailMenu.find(MailMenu.send, in: $0) }?.isEnabled)
-        let plan = MailKeys.backToList(facts, focusInList: focusInList(), sendEnabled: sendEnabled)
+        let plan = MailKeys.backToList(facts, focusInList: messageList.map { listHasKeyboard(app, $0) } ?? false, sendEnabled: sendEnabled)
         KeysLog.note("Esc, back to the list: \(plan)")
         switch plan {
         case .close: close(window)
         case .focusList:
             guard let messageList else { KeysLog.note("Esc, back to the list: no message list in the viewer"); return }
-            // The list's own focus first; Mail may ignore it when the window itself has focus
-            // (2026-11-20, after a g key through the sidebar), so then the app's focus.
-            AXUIElementSetAttributeValue(messageList, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-            var taken = focusInList()
-            if !taken {
-                AXUIElementSetAttributeValue(app, kAXFocusedUIElementAttribute as CFString, messageList)
-                taken = focusInList()
-            }
-            KeysLog.note("Esc, back to the list: list has the keyboard: \(taken ? "yes" : "no")")
+            KeysLog.note("Esc, back to the list: list has the keyboard: \(giveKeyboard(to: messageList, app: app) ? "yes" : "no")")
         case .nothing: break
         }
+    }
+
+    static func escape(_ plan: MailKeys.EscapePlan) {
+        switch plan {
+        case .pass: return
+        case .clearSelection: clearSelection()
+        case .focusList: backToList()
+        case .leaveSearch: leaveSearch()
+        }
+    }
+
+    /// After Mail's own Esc has cleared the search, the message list gets the keyboard.
+    /// Checked every 25 ms for up to 500 ms: focus must still be a search field and read
+    /// empty, so a field with text (a key typed after the Esc, or a Mail that kept the
+    /// search) is never left. Then, once, the window must still be the viewer with no sheet
+    /// or popover. Each check reads only the focused element, so a slow Mail holds the key
+    /// tap as little as it can. keys.log says what happened, never the text.
+    private static func leaveSearch() {
+        func note(_ text: String) { KeysLog.note("Esc in search: \(text)") }
+        Task { @MainActor in
+            guard let mail = MailMenu.running else { return note("Mail isn't running") }
+            let app = AXUIElementCreateApplication(mail.processIdentifier)
+            AXUIElementSetMessagingTimeout(app, 0.1)
+            var valueUnread = false
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(25))
+                guard let field = AXMenuNode.element(app, kAXFocusedUIElementAttribute) else { return note("focus can't be read") }
+                guard MailKeys.isSearchField(role: AXMenuNode.string(field, kAXRoleAttribute), subrole: AXMenuNode.string(field, kAXSubroleAttribute)) else {
+                    return note("focus already left the field")
+                }
+                guard let value = AXMenuNode.string(field, kAXValueAttribute) else { valueUnread = true; continue }
+                valueUnread = false
+                guard value.isEmpty else { continue }
+                guard let window = AXMenuNode.element(app, kAXFocusedWindowAttribute), MailKeys.isMainViewer(AXDialogNode(element: window)) else {
+                    return note("the viewer isn't in front")
+                }
+                guard !MailKeyTap.hasSheetOrPopover(app) else { return note("a sheet or popover is up (or can't be read)") }
+                guard let list = AXSelectableList.inViewer(window)?.list else { return note("no message list in the viewer") }
+                return note(giveKeyboard(to: list, app: app) ? "message list has the keyboard" : "focus didn't move")
+            }
+            note(valueUnread ? "the field's text can't be read; focus left there" : "the field never read empty; focus left there")
+        }
+    }
+
+    /// Gives Mail's message list the keyboard and reads it back. The list's own focus
+    /// first; Mail may ignore it when the window itself has focus (2026-11-20, after a g key
+    /// through the sidebar), so then the app's focus.
+    private static func giveKeyboard(to list: AXUIElement, app: AXUIElement) -> Bool {
+        AXUIElementSetAttributeValue(list, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        if listHasKeyboard(app, list) { return true }
+        AXUIElementSetAttributeValue(app, kAXFocusedUIElementAttribute as CFString, list)
+        return listHasKeyboard(app, list)
+    }
+
+    private static func listHasKeyboard(_ app: AXUIElement, _ list: AXUIElement) -> Bool {
+        MailKeys.isInside(AXMenuNode.element(app, kAXFocusedUIElementAttribute), list,
+                          parent: { AXMenuNode.element($0, kAXParentAttribute) }, same: { CFEqual($0, $1) })
     }
 
     /// `g g` and `G`: selects the first or last row Mail's list has, shows it, and gives the

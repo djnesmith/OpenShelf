@@ -223,16 +223,32 @@ enum MailKeys {
 
     /// What Esc does in Mail's viewer (David, 2026-11-20 evening: Esc takes over u's "back
     /// to the list"). A message open in its own window is closed before this is asked.
-    enum EscapePlan: Equatable { case pass, focusList, clearSelection }
+    enum EscapePlan: Equatable {
+        case pass, focusList, clearSelection
+        /// In the viewer's search field: the Esc goes on to Mail, which clears the search;
+        /// then the message list gets the keyboard (as Reminders' search does).
+        case leaveSearch
+    }
 
-    /// In this order, the first that applies: anything editable, a text or search field, a
-    /// sheet, popover or open menu, or a modifier: Mail gets Esc (it cancels them). Focus
-    /// in the viewer outside its message list (the sidebar, the reading pane, the window
-    /// after a g key): the list gets the keyboard. In the message list with several
-    /// selected: select none. Anything else: Mail.
-    static func escapePlan(focusedRole: String?, isEditable: Bool, inMessageList: Bool, inViewer: Bool, selectedCount: Int,
+    /// Whether focus is a search field: an AXTextField with subrole AXSearchField, as
+    /// AppKit gives its search field (Reminders' is, Check Reminders). Mail's is not yet
+    /// read; keys.log names the subrole on every Esc in the viewer. A mailbox being renamed
+    /// is an AXTextField with no such subrole.
+    static func isSearchField(role: String?, subrole: String?) -> Bool {
+        role == "AXTextField" && subrole == "AXSearchField"
+    }
+
+    /// In this order, the first that applies: a sheet, popover or open menu, a modifier, or
+    /// Mail not focused: Mail gets Esc (it cancels them). The viewer's search field, empty
+    /// or not: Mail's Esc, then the message list (David, 2026-12-21: "when we do search and
+    /// hit esc it should go back to the list of msgs"). Anything else editable, or another
+    /// text field: Mail. Focus in the viewer outside its message list (the sidebar, the
+    /// reading pane, the window after a g key): the list gets the keyboard. In the message
+    /// list with several selected: select none. Anything else: Mail.
+    static func escapePlan(focusedRole: String?, focusedSubrole: String?, isEditable: Bool, inMessageList: Bool, inViewer: Bool, selectedCount: Int,
                            hasSheetOrPopover: Bool, menuOpen: Bool, modifiers: Modifiers, mailHasFocus: Bool) -> EscapePlan {
         guard mailHasFocus, modifiers.isEmpty, !hasSheetOrPopover, !menuOpen, let role = focusedRole else { return .pass }
+        if inViewer, isSearchField(role: role, subrole: focusedSubrole) { return .leaveSearch }
         guard !isEditable, !textRoles.contains(role) else { return .pass }
         if inMessageList { return selectedCount > 1 ? .clearSelection : .pass }
         return inViewer ? .focusList : .pass
@@ -710,6 +726,6 @@ enum MailKeys {
         ("v  or  l", "move to a mailbox"), ("m", "mute"), ("!", "junk"),
 ("⇧U", "mark read / unread (toggles)"), ("⇧B", "clear the reminder"), ("u  or  z", "undo"), ("c", "new message"), ("⇧N", "get new mail in all accounts"),
         ("* a", "select all"), ("* n", "select none"),
-        ("Esc", "close a message window; else back to the list; in the list, select none (several selected)"), ("g g  /  G", "first / last message"), ("?", "this list"),
+        ("Esc", "close a message window; else back to the list (from search too); in the list, select none (several selected)"), ("g g  /  G", "first / last message"), ("?", "this list"),
     ]
 }
