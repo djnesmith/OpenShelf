@@ -336,6 +336,247 @@ struct MailKeysTests {
         #expect(press("\u{0E}", .maskControl, on: tap).0 == .act(.nextMessage))
     }
 
+    /// ⌘J and ⌘K press Mail's next and previous mailbox, checked as plain keys by the same
+    /// focus rule; with any other modifier they stay Mail's (⇧⌘J is Move to Junk).
+    @Test func commandJAndKMoveThroughTheFolders() {
+        let next = MailKeys.Action.menu("Mailbox", "Go to Next Mailbox"), previous = MailKeys.Action.menu("Mailbox", "Go to Previous Mailbox")
+        func press(_ char: String, _ flags: CGEventFlags, on tap: MailKeyTap = MailKeyTap()) -> (MailKeys.Outcome?, CGEventFlags?) {
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: 38, keyDown: true)!
+            var units = Array(char.utf16)
+            event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: &units)
+            event.flags = flags
+            var seen: (MailKeys.Outcome?, CGEventFlags?) = (nil, nil)
+            let taken = tap.takes(type: .keyDown, event: event, ownPanelHasKeyboard: false, focusAllows: { checked, outcome in
+                seen = (outcome, checked.flags.intersection([.maskControl, .maskCommand, .maskAlternate, .maskShift]))
+                return false
+            })
+            #expect(!taken)
+            return seen
+        }
+        #expect(press("j", .maskCommand).0 == .act(next))
+        #expect(press("j", .maskCommand).1 == [])
+        #expect(press("k", .maskCommand).0 == .act(previous))
+        #expect(press("j", []).0 == .act(.nextMessage))
+        // Any other modifier with ⌘ keeps it, so the focus rule refuses the key.
+        for flags: CGEventFlags in [[.maskCommand, .maskShift], [.maskCommand, .maskAlternate], [.maskCommand, .maskControl]] {
+            #expect(press("j", flags).0 != .act(next))
+            #expect(press("j", flags).1?.contains(.maskCommand) == true)
+        }
+        #expect(press("e", .maskCommand).1 == .maskCommand)
+        // After g: the folder key, not g j (All Junk).
+        let tap = MailKeyTap()
+        _ = tap.takes(type: .keyDown, event: { let e = CGEvent(keyboardEventSource: nil, virtualKey: 5, keyDown: true)!; var g = Array("g".utf16)
+            e.keyboardSetUnicodeString(stringLength: 1, unicodeString: &g); return e }(), ownPanelHasKeyboard: false, focusAllows: { _, _ in true })
+        #expect(press("j", .maskCommand, on: tap).0 == .act(next))
+    }
+
+    /// ⇧J/⇧K and ⌘J/⌘K: taken from the list, the sidebar, the reading pane or the viewer
+    /// itself; never while writing, in a field, or in any other window.
+    @Test func conversationAndFolderKeysNeverActWhileWriting() {
+        #expect(MailKeys.outcome(for: "J", pending: nil) == .act(.nextInConversation))
+        #expect(MailKeys.outcome(for: "K", pending: nil) == .act(.previousInConversation))
+        for (action, held) in [(MailKeys.Action.nextInConversation, MailKeys.Modifiers.shift), (.previousInConversation, .shift),
+                               (.menu("Mailbox", "Go to Next Mailbox"), []), (.menu("Mailbox", "Go to Previous Mailbox"), [])] {
+            func may(_ role: String, editable: Bool = false, send: Bool = false, viewer: Bool = true, window: Bool = false) -> Bool {
+                MailKeys.mayTake(focusedRole: role, isEditable: editable, sendEnabled: send, modifiers: held, inMessageViewer: viewer, inMessageWindow: window, action: action)
+            }
+            for role in ["AXTable", "AXOutline", "AXWebArea", "AXGroup", "AXScrollArea", "AXWindow"] {
+                #expect(may(role), "\(action) \(role)")
+                #expect(!may(role, editable: true), "\(action) \(role)")
+                #expect(!may(role, send: true), "\(action) \(role)")
+                #expect(!may(role, viewer: false), "\(action) \(role)")
+                #expect(!may(role, viewer: false, window: true), "\(action) \(role)")
+            }
+            for role in MailKeys.textRoles { #expect(!may(role), "\(action) \(role)") }
+        }
+    }
+
+    /// The emails are found in the reading pane, not the list, and never inside an email.
+    @Test func findsTheEmailsInTheReadingPane() {
+        let first = Node("AXGroup", id: "message_view", [Node("AXWebArea", [Node("AXGroup", id: "message_view")])])
+        let second = Node("AXGroup", id: "message_view")
+        let pane = Node("AXScrollArea", id: "_MAIL_MESSAGE_CONTENT", [first, Node("AXGroup", [second]), Node("AXScrollBar")])
+        func viewer(_ panes: [DialogNode]) -> Node {
+            Node("AXWindow", id: "Mail.messageViewer.window.1", [
+                Node("AXSplitGroup", id: "Main Window", [
+                    Node("AXScrollArea", [Node("AXOutline")]),
+                    Node("AXSplitGroup", id: "Main Window Preview Pane Vertical", [Node("AXScrollArea", [Node("AXTable")])] + panes),
+                ]),
+            ])
+        }
+        #expect(MailKeys.readingPane(in: viewer([pane])) as? Node === pane)
+        #expect(MailKeys.readingPane(in: viewer([])) == nil)
+        let emails = MailKeys.emails(in: pane).compactMap { $0 as? Node }
+        #expect(emails.count == 2 && emails[0] === first && emails[1] === second)
+    }
+
+    /// A pane that shows `looks` one after another, a page moving to the next (the last stays).
+    @MainActor final class FakePane: MailKeys.ConversationPane {
+        var looks: [MailKeys.PaneLook?]
+        var several = true, pages = true, afterCount: MailKeys.PaneLook??
+        private(set) var paged: [Int] = []
+        init(_ looks: [MailKeys.PaneLook?]) { self.looks = looks }
+        func look() -> MailKeys.PaneLook? { looks[0] }
+        func page(by step: Int) async -> Bool {
+            guard pages else {
+                if let afterCount { looks = [afterCount] }
+                return false
+            }
+            paged.append(step)
+            if looks.count > 1 { looks.removeFirst() }
+            return true
+        }
+        func wait(milliseconds: Int) async {}
+        func hasSeveral() async -> Bool {
+            if let afterCount { looks = [afterCount] }
+            return several
+        }
+    }
+
+    /// ⇧J and ⇧K: the topmost email on screen first, then one at a time; past the last one
+    /// loaded the pane is paged; nothing moves for one email or once he has gone elsewhere.
+    @Test func shiftJAndKStepThroughTheConversation() async {
+        func at(_ focused: Int?, of count: Int, from first: Int = 0, scroll: Double? = 0) -> MailKeys.PaneLook {
+            .init(onScreen: (0..<count).map { $0 >= first }, focused: focused, scroll: scroll)
+        }
+        func move(_ step: Int, _ pane: FakePane) async -> MailKeys.ConversationMove { await MailKeys.conversationMove(by: step, in: pane) }
+        // From the list: the topmost on screen, either way.
+        #expect(await move(1, FakePane([at(nil, of: 3, from: 1)])) == .go(1, pages: 0))
+        #expect(await move(-1, FakePane([at(nil, of: 3, from: 1)])) == .go(1, pages: 0))
+        #expect(await move(1, FakePane([at(0, of: 3)])) == .go(1, pages: 0))
+        #expect(await move(-1, FakePane([at(2, of: 3)])) == .go(1, pages: 0))
+        // The next one is not loaded yet: paged until it is, up or down.
+        let down = FakePane([at(0, of: 1), at(0, of: 1, scroll: 0.3), at(0, of: 2, scroll: 0.6)])
+        #expect(await move(1, down) == .go(1, pages: 2))
+        #expect(down.paged == [1, 1])
+        let up = FakePane([at(0, of: 1, scroll: 0.9), at(1, of: 2, scroll: 0.6)])
+        #expect(await move(-1, up) == .go(0, pages: 1))
+        #expect(up.paged == [-1])
+        // The ends: the pane stops moving, or it doesn't scroll at all.
+        #expect(await move(1, FakePane([at(1, of: 2, scroll: 0.8), at(1, of: 2, scroll: 1)])) == .end(pages: 1))
+        #expect(await move(1, FakePane([at(1, of: 2, scroll: 1)])) == .end(pages: 0))
+        #expect(await move(-1, FakePane([at(0, of: 2, scroll: nil)])) == .end(pages: 0))
+        // A pane that never ends is left after 30 pages.
+        let endless = FakePane((0...50).map { at(0, of: 1, scroll: Double($0) / 100) })
+        #expect(await move(1, endless) == .end(pages: 30))
+        // One email, none, or Mail refusing to scroll.
+        let one = FakePane([at(nil, of: 1)])
+        #expect(await move(1, one) == .go(0, pages: 0))
+        one.several = false
+        #expect(await move(1, one) == .oneEmail)
+        #expect(await move(1, FakePane([at(nil, of: 0)])) == .noEmail)
+        let stuck = FakePane([at(0, of: 1)])
+        stuck.pages = false
+        #expect(await move(1, stuck) == .pageRefused)
+        // He pressed j, Esc or c meanwhile: focus left the email, or the viewer.
+        #expect(await move(1, FakePane([at(0, of: 1), at(nil, of: 2, scroll: 0.5)])) == .left)
+        #expect(await move(1, FakePane([at(0, of: 1), nil])) == .left)
+        #expect(await move(1, FakePane([nil])) == .left)
+        let gone = FakePane([at(0, of: 1)])
+        gone.pages = false
+        gone.afterCount = at(nil, of: 1)
+        #expect(await move(1, gone) == .left)
+        let composing = FakePane([at(nil, of: 1)])
+        composing.afterCount = .some(nil)
+        #expect(await move(1, composing) == .left)
+    }
+
+    /// A 1000-point pane over `content` points. Mail drops an email far off screen: `keeps`.
+    @MainActor final class FakeScroll: MailKeys.ScrollingPane {
+        var content: Double, email: ClosedRange<Double>, offset: Double
+        var accepts = true, moves = true, wholePoints = false, keeps = Double.infinity
+        /// Points that load above the email once, on the second move.
+        var growsAbove = 0.0
+        /// How many waits a move takes to show.
+        var lag = 0
+        private var pending: (offset: Double, waits: Int)?
+        private(set) var sets = 0
+        init(content: Double, email: ClosedRange<Double>, offset: Double) {
+            self.content = content; self.email = email; self.offset = offset
+        }
+        func position() -> (top: Double, bottom: Double, height: Double)? {
+            let top = email.lowerBound - offset, bottom = email.upperBound - offset
+            return bottom < -keeps || top > 1000 + keeps ? nil : (top, bottom, 1000)
+        }
+        var scroll: Double? { content > 1000 ? (pending?.offset ?? offset) / (content - 1000) : nil }
+        func setScroll(_ value: Double) -> Bool {
+            guard accepts else { return false }
+            sets += 1
+            guard moves else { return true }
+            if sets == 2, growsAbove > 0 {
+                content += growsAbove
+                email = (email.lowerBound + growsAbove)...(email.upperBound + growsAbove)
+            }
+            let wanted = value * (content - 1000)
+            pending = (wholePoints ? wanted.rounded() : wanted, lag)
+            if lag == 0 { settle() }
+            return true
+        }
+        private func settle() { if let pending { offset = pending.offset }; pending = nil }
+        func wait(milliseconds: Int) async {
+            guard let now = pending else { return }
+            if now.waits <= 1 { settle() } else { pending = (now.offset, now.waits - 1) }
+        }
+    }
+
+    /// The email's top comes to the pane's top, up or down, tall or short, in a short or a
+    /// long conversation, without ever going so far past it that Mail drops it.
+    @Test func anEmailOffScreenIsScrolledTo() async {
+        for content in [8000, 20000, 200_000] as [Double] {
+            for (email, from) in [(5700.0...5900, 0.0), (2000...4500, 0), (2000...4500, 5000), (100...300, 6000)] {
+                let pane = FakeScroll(content: content, email: email, offset: from)
+                pane.keeps = 6000
+                #expect(await MailKeys.reveal(pane), "\(email) from \(from) in \(content)")
+                #expect(abs(pane.offset - email.lowerBound) <= 2, "\(email) from \(from) in \(content): \(pane.offset)")
+            }
+        }
+        let onScreen = FakeScroll(content: 8000, email: 300...600, offset: 100)
+        #expect(await MailKeys.reveal(onScreen))
+        #expect(onScreen.sets == 0)
+        // The last email can't reach the top: the pane stops at its end, with it on screen.
+        let last = FakeScroll(content: 8000, email: 7800...8000, offset: 0)
+        #expect(await MailKeys.reveal(last))
+        #expect(last.offset == 7000)
+        // Barely longer than the pane, moving in whole points only.
+        let tight = FakeScroll(content: 1030, email: 500...1030, offset: 0)
+        tight.wholePoints = true
+        #expect(await MailKeys.reveal(tight))
+        #expect(tight.offset == 30)
+        // Emails load above meanwhile, or the pane moves late: still there.
+        let growing = FakeScroll(content: 8000, email: 5000...5200, offset: 0)
+        growing.growsAbove = 1500
+        #expect(await MailKeys.reveal(growing))
+        #expect(abs(growing.offset - growing.email.lowerBound) <= 2)
+        let late = FakeScroll(content: 8000, email: 5000...5200, offset: 0)
+        late.lag = 4
+        #expect(await MailKeys.reveal(late))
+        #expect(abs(late.offset - 5000) <= 2)
+    }
+
+    /// Mail refusing, ignoring the bar, having none, or dropping the email is never a yes.
+    @Test func aPaneThatDoesNotScrollIsNeverCalledShown() async {
+        func pane() -> FakeScroll { FakeScroll(content: 8000, email: 900...3000, offset: 0) }
+        let refused = pane(), ignored = pane(), short = FakeScroll(content: 900, email: -100...800, offset: 0), dropped = pane()
+        refused.accepts = false
+        ignored.moves = false
+        dropped.keeps = -2000
+        for each in [refused, ignored, short, dropped] { #expect(await !MailKeys.reveal(each)) }
+        // A page, and the way back by the same points.
+        let paged = pane()
+        #expect(await MailKeys.scroll(paged, by: 900) != nil)
+        #expect(abs(paged.offset - 900) <= 2)
+        #expect(await MailKeys.scroll(paged, by: -900) != nil)
+        #expect(abs(paged.offset) <= 2)
+        // Already at that end: nothing moves, and that is not a failure.
+        #expect(await MailKeys.scroll(paged, by: -900) == 0)
+        // A bar that reads just short of its end is at its end.
+        let nearly = FakeScroll(content: 8000, email: 7000...8000, offset: 6999.5)
+        #expect(await MailKeys.scroll(nearly, by: 500) == 0)
+        // A page goes to the email's far edge in one go, however tall it is.
+        #expect(MailKeys.pagePoints(by: 1, (top: 0, bottom: 10000, height: 1000)) == 9900)
+        #expect(MailKeys.pagePoints(by: -1, (top: -5000, bottom: 200, height: 1000)) == -5900)
+    }
+
     /// The list j or k moves: the focused element's nearest list above it; none when
     /// focus is in the reading pane, so the viewer's list is used then.
     @Test func jAndKFindTheListAboveTheFocus() {

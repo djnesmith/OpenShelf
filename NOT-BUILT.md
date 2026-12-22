@@ -211,7 +211,7 @@ a read-only check of each app's menus and Accessibility first. Size M-L, a guess
 | Item | What it is | Size | Needs first |
 |---|---|---|---|
 | Command palette | Type to run any of Mail's menu actions (ROADMAP I5 list). | M | Decide: wanted at all |
-| `n` / `p`, next and previous in a conversation | Moving between the messages of one conversation in the reading pane. j/k (and ⌃N/⌃P) from a conversation's message move the message list instead; Mail has no direct command. (`* n` is built; `u` is undo since 2026-11-20 and Esc goes back to the list.) | S | David's decision |
+| `n` / `p`, next and previous in a conversation | Built as ⇧J / ⇧K (David, 2026-12-22); the letters `n` and `p` stay unused. Was: moving between the messages of one conversation in the reading pane. j/k (and ⌃N/⌃P) from a conversation's message move the message list instead; Mail has no direct command. (`* n` is built; `u` is undo since 2026-11-20 and Esc goes back to the list.) | - | Nothing |
 
 ## Vim: related features
 

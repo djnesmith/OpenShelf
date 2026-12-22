@@ -139,12 +139,19 @@ final class MailKeyTap {
         // ⌃N and ⌃P are j and k, checked as the plain keys: a pending g or * is dropped, so
         // ⌃N after g is not g j.
         var checked = event
-        let controlOnly = event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift, .maskSecondaryFn]) == .maskControl
+        let held = event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift, .maskSecondaryFn])
+        let controlOnly = held == .maskControl
         if let alias = MailKeys.controlAlias(key, controlOnly: controlOnly), let plain = event.copy() {
             plain.flags = event.flags.subtracting(.maskControl)
             key = alias
             checked = plain
             pending = nil
+        }
+        // ⌘J and ⌘K are checked as plain keys too.
+        let commandAction = MailKeys.commandAction(key, commandOnly: held == .maskCommand)
+        if commandAction != nil, let plain = event.copy() {
+            plain.flags = event.flags.subtracting(.maskCommand)
+            checked = plain
         }
         // One action per key down: a held Esc repeats, and after a close the next window in
         // front would get it (2026-11-20). Repeats right after a close are dropped.
@@ -174,7 +181,7 @@ final class MailKeyTap {
             // In the search field the Esc still goes to Mail, which clears the search.
             return plan != .leaveSearch
         }
-        let outcome = MailKeys.outcome(for: key, pending: pending)
+        let outcome = commandAction.map(MailKeys.Outcome.act) ?? MailKeys.outcome(for: key, pending: pending)
         pending = nil
         guard outcome != .pass, focusAllows(checked, outcome) else { return false }
         switch outcome {
@@ -466,6 +473,90 @@ struct AXSelectableList: MailKeys.SelectableList {
     }
 }
 
+/// Mail's reading pane through Accessibility.
+@MainActor
+struct AXConversationPane: MailKeys.ConversationPane {
+    let app: AXUIElement
+    let viewer: AXUIElement
+    let pane: AXUIElement
+    let frame: CGRect
+
+    init?(app: AXUIElement, viewer: AXUIElement) {
+        guard let pane = (MailKeys.readingPane(in: AXDialogNode(element: viewer)) as? AXDialogNode)?.element,
+              let frame = MailKeyActions.frame(pane) else { return nil }
+        self.app = app
+        self.viewer = viewer
+        self.pane = pane
+        self.frame = frame
+        AXUIElementSetMessagingTimeout(pane, 0.5)
+    }
+
+    /// The loaded emails, top to bottom.
+    func emails() -> [(element: AXUIElement, frame: CGRect)] {
+        MailKeys.emails(in: AXDialogNode(element: pane)).compactMap { node in
+            guard let element = (node as? AXDialogNode)?.element, let frame = MailKeyActions.frame(element) else { return nil }
+            return (element, frame)
+        }.sorted { $0.frame.minY < $1.frame.minY }
+    }
+
+    func look() -> MailKeys.PaneLook? {
+        guard MailMenu.hasKeyboardFocus(), let window = AXMenuNode.element(app, kAXFocusedWindowAttribute), CFEqual(window, viewer) else { return nil }
+        let emails = emails()
+        // Up from the focus to its email; a link in an email can be many levels deep.
+        var node = AXMenuNode.element(app, kAXFocusedUIElementAttribute)
+        var levels = 0
+        while let current = node, levels < 60, AXMenuNode.string(current, kAXIdentifierAttribute) != "message_view" {
+            node = AXMenuNode.element(current, kAXParentAttribute)
+            levels += 1
+        }
+        let focused = node.flatMap { email in emails.firstIndex { CFEqual($0.element, email) } }
+        return MailKeys.PaneLook(onScreen: emails.map { $0.frame.intersects(frame) }, focused: focused, scroll: scroll)
+    }
+
+    /// The email with the keyboard, to measure scrolling by.
+    func focusedEmail() -> AXEmailInPane? {
+        guard let index = look()?.focused else { return nil }
+        let emails = emails()
+        return emails.indices.contains(index) ? AXEmailInPane(pane: self, email: emails[index].element) : nil
+    }
+
+    func page(by step: Int) async -> Bool {
+        guard let email = focusedEmail(), let at = email.position() else { return false }
+        return await MailKeys.scroll(email, by: MailKeys.pagePoints(by: step, at)) != nil
+    }
+
+    func wait(milliseconds: Int) async { try? await Task.sleep(for: .milliseconds(milliseconds)) }
+
+    func hasSeveral() async -> Bool { await MailKeyActions.snapshot(viewer).selected.count > 1 }
+
+    /// The scroll bar's position, 0 (top) to 1 (bottom).
+    var scroll: Double? {
+        var value: CFTypeRef?
+        guard let bar = AXMenuNode.element(pane, kAXVerticalScrollBarAttribute),
+              AXUIElementCopyAttributeValue(bar, kAXValueAttribute as CFString, &value) == .success else { return nil }
+        return (value as? NSNumber)?.doubleValue
+    }
+
+    func setScroll(_ value: Double) -> Bool {
+        guard let bar = AXMenuNode.element(pane, kAXVerticalScrollBarAttribute) else { return false }
+        return AXUIElementSetAttributeValue(bar, kAXValueAttribute as CFString, value as CFNumber) == .success
+    }
+}
+
+/// One email of the reading pane, as MailKeys.scroll and reveal move it.
+@MainActor
+struct AXEmailInPane: MailKeys.ScrollingPane {
+    let pane: AXConversationPane
+    let email: AXUIElement
+
+    func position() -> (top: Double, bottom: Double, height: Double)? {
+        MailKeyActions.frame(email).map { ($0.minY - pane.frame.minY, $0.maxY - pane.frame.minY, pane.frame.height) }
+    }
+    var scroll: Double? { pane.scroll }
+    func setScroll(_ value: Double) -> Bool { pane.setScroll(value) }
+    func wait(milliseconds: Int) async { await pane.wait(milliseconds: milliseconds) }
+}
+
 /// What a single key does in Mail.
 @MainActor
 enum MailKeyActions {
@@ -499,6 +590,10 @@ enum MailKeyActions {
             moveSelection(by: 1)
         case .previousMessage:
             moveSelection(by: -1)
+        case .nextInConversation:
+            moveInConversation(by: 1)
+        case .previousInConversation:
+            moveInConversation(by: -1)
         case .archiveThenPrevious:
             if conversationAction(archive: true) { return }
             performVerified("Archive", under: "Message") { moveSelection(by: -1) }
@@ -1253,6 +1348,56 @@ enum MailKeyActions {
         let target = MailKeys.row(after: current, by: step, count: rows.count)
         let result = AXUIElementSetAttributeValue(list, kAXSelectedRowsAttribute as CFString, [rows[target]] as CFArray)
         KeysLog.note("\(step > 0 ? "j" : "k"): row \(target + 1) of \(rows.count), \(result == .success ? "selected" : "AXError \(result.rawValue)")")
+    }
+
+    private static var movingInConversation = false
+
+    /// ⇧J and ⇧K: the next or previous email of the conversation gets the keyboard, so Mail
+    /// selects it (and marks it read), and is scrolled to. With none further the pane goes
+    /// back where it was. keys.log gets counts only.
+    static func moveInConversation(by step: Int) {
+        func note(_ text: String) { KeysLog.note("\(step > 0 ? "⇧J" : "⇧K"): \(text)") }
+        guard !movingInConversation else { return note("nothing done, still on the press before") }
+        guard let mail = MailMenu.running else { return note("nothing done, Mail isn't running") }
+        let app = AXUIElementCreateApplication(mail.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, 0.5)
+        guard let viewer = AXMenuNode.element(app, kAXFocusedWindowAttribute), let pane = AXConversationPane(app: app, viewer: viewer) else {
+            return note("nothing done, no reading pane")
+        }
+        movingInConversation = true
+        Task { @MainActor in
+            defer { movingInConversation = false }
+            let start = pane.focusedEmail(), startTop = start?.position()?.top
+            @MainActor func goBack() async {
+                if let start, let startTop, let top = start.position()?.top { _ = await MailKeys.scroll(start, by: top - startTop) }
+            }
+            switch await MailKeys.conversationMove(by: step, in: pane) {
+            case .noEmail: note("nothing done, no email in the reading pane")
+            case .oneEmail: note("nothing done, one email here")
+            case .left: note("stopped, the keyboard went elsewhere")
+            case .pageRefused:
+                await goBack()
+                note("nothing done, the reading pane didn't scroll")
+            case .end(let pages):
+                await goBack()
+                note("nothing done, no email further (\(pages) pages looked)")
+            case .go(let index, let pages):
+                let emails = pane.emails()
+                guard emails.indices.contains(index) else { return note("nothing done, the reading pane changed") }
+                let email = emails[index].element
+                var focused = giveKeyboard(to: email, app: app)
+                if !focused {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    focused = listHasKeyboard(app, email)
+                }
+                let shown = await MailKeys.reveal(AXEmailInPane(pane: pane, email: email))
+                let top = frame(email).map { String(Int($0.minY - pane.frame.minY)) } ?? "?"
+                note("email \(index + 1) of \(emails.count) loaded, has the keyboard: \(focused ? "yes" : "no"), on screen: \(shown ? "yes" : "no"), top \(top) from the pane's, \(pages) pages")
+                if !focused {
+                    ToastController.shared.show(Toast(systemImage: "envelope", title: "Couldn't move to that email", subtitle: "Mail kept the keyboard where it was"), for: .seconds(4))
+                }
+            }
+        }
     }
 }
 

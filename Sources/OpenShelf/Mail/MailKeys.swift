@@ -22,6 +22,8 @@ enum MailKeys {
         /// Message › Remind Me › Clear Reminder on the selection, wherever Mail has it on
         /// (David, 2026-11-21: "can there be a clear reminder hotkey?"). Nothing else.
         case clearReminder
+        /// ⇧J and ⇧K: the next or previous email of the conversation in the reading pane.
+        case nextInConversation, previousInConversation
     }
 
     /// The clear-reminder key, in one place so it is cheap to change.
@@ -41,6 +43,7 @@ enum MailKeys {
     /// (archive, then the message above). Esc and `* n` select none (David, 2026-11-20).
     static let single: [Character: Action] = [
         "j": .nextMessage, "k": .previousMessage,
+        "J": .nextInConversation, "K": .previousInConversation,
         "o": .menu("Message", "Open Message"),
         "/": .menu("Edit", "Mailbox Search"),
         "e": .menu("Message", "Archive"), "]": .menu("Message", "Archive"), "[": .archiveThenPrevious,
@@ -106,6 +109,18 @@ enum MailKeys {
         switch key {
         case "\u{0E}": return "j"
         case "\u{10}": return "k"
+        default: return nil
+        }
+    }
+
+    /// ⌘J and ⌘K: Mail's own next and previous mailbox in the sidebar, which skip headings and
+    /// wrap at the ends. `commandOnly`: ⌘ and no other modifier. Taken only where j and k are,
+    /// so ⌘K is still Add Link in a message being written.
+    static func commandAction(_ key: Character, commandOnly: Bool) -> Action? {
+        guard commandOnly else { return nil }
+        switch key {
+        case "j": return .menu("Mailbox", "Go to Next Mailbox")
+        case "k": return .menu("Mailbox", "Go to Previous Mailbox")
         default: return nil
         }
     }
@@ -189,8 +204,8 @@ enum MailKeys {
         if gPrefix { return nil }
         guard let action else { return "a prefix outside the list" }
         switch action {
-        // ⇧N gets mail for every account, so it needs no message: anywhere in the viewer.
-        case .favorite, .firstMessage, .lastMessage, .menu("Mailbox", "Get All New Mail"): return nil
+        // The Mailbox menu (⇧N, ⌘J, ⌘K) needs no message: anywhere in the viewer.
+        case .favorite, .firstMessage, .lastMessage, .menu("Mailbox", _), .nextInConversation, .previousInConversation: return nil
         default: break
         }
         // j/k from a message of a conversation in the reading pane move the viewer's list
@@ -215,7 +230,8 @@ enum MailKeys {
         switch action {
         case .menu(let top, let title): top == "Message" && title != "Open Message" || (top == "Edit" && title == "Delete")
         case .snooze, .file, .archiveThenPrevious, .showKeys, .toggleRead, .clearReminder: true
-        case .favorite, .nextMessage, .previousMessage, .clearSelection, .firstMessage, .lastMessage: false
+        case .favorite, .nextMessage, .previousMessage, .clearSelection, .firstMessage, .lastMessage,
+             .nextInConversation, .previousInConversation: false
         }
     }
 
@@ -342,6 +358,157 @@ enum MailKeys {
             return nil
         }
         return pane(window, depth: 0).flatMap { table($0, depth: 0) }
+    }
+
+    /// The first node with this identifier under `node`, never looking inside a list, the
+    /// toolbar or a message's own text.
+    @MainActor
+    static func descendant(_ identifier: String, of node: DialogNode, depth: Int = 0) -> DialogNode? {
+        guard depth < 6 else { return nil }
+        for child in node.children where !["AXTable", "AXOutline", "AXWebArea", "AXToolbar"].contains(child.role) {
+            if child.identifier == identifier { return child }
+            if let found = descendant(identifier, of: child, depth: depth + 1) { return found }
+        }
+        return nil
+    }
+
+    /// The reading pane's scroll area, and the emails Mail has loaded in it, in no order.
+    /// Both identifiers are from Mail's own code (ConversationViewController, Mail 16, macOS 27.3).
+    @MainActor
+    static func readingPane(in window: DialogNode) -> DialogNode? { descendant("_MAIL_MESSAGE_CONTENT", of: window) }
+
+    @MainActor
+    static func emails(in pane: DialogNode, depth: Int = 0) -> [DialogNode] {
+        guard depth < 4 else { return [] }
+        return pane.children.flatMap { child -> [DialogNode] in
+            if child.identifier == "message_view" { return [child] }
+            return child.role == "AXWebArea" ? [] : emails(in: child, depth: depth + 1)
+        }
+    }
+
+    /// The reading pane as ⇧J and ⇧K read it. A protocol, so tests use a fake.
+    @MainActor
+    protocol ConversationPane {
+        /// The pane now; nil when the viewer isn't in front or Mail lost the keyboard.
+        func look() -> PaneLook?
+        /// Scrolls to the end (1) or the start (-1) of the email with the keyboard, where the
+        /// next one shows; false when Mail doesn't scroll.
+        func page(by step: Int) async -> Bool
+        func wait(milliseconds: Int) async
+        /// Whether the selected conversation has more than one email.
+        func hasSeveral() async -> Bool
+    }
+
+    struct PaneLook: Equatable {
+        /// Which of the loaded emails, top to bottom, are on screen.
+        var onScreen: [Bool]
+        /// The email with the keyboard.
+        var focused: Int?
+        /// The scroll bar, 0 to 1; nil when there is none.
+        var scroll: Double?
+    }
+
+    enum ConversationMove: Equatable {
+        case go(Int, pages: Int)
+        case oneEmail, noEmail
+        /// No email further that way.
+        case end(pages: Int)
+        /// He went elsewhere meanwhile: nothing more is done.
+        case left
+        case pageRefused
+    }
+
+    /// Where ⇧J or ⇧K goes. No email has the keyboard: the topmost on screen. Else the one
+    /// next to it. Mail loads only the emails near the visible part, so past the last one
+    /// loaded the pane is paged until the next shows or the pane stops moving.
+    @MainActor
+    static func conversationMove(by step: Int, in pane: ConversationPane) async -> ConversationMove {
+        guard var now = pane.look() else { return .left }
+        guard !now.onScreen.isEmpty else { return .noEmail }
+        guard now.focused != nil else {
+            // One loaded can be the first of several, so Mail's selection is counted.
+            if now.onScreen.count == 1, await !pane.hasSeveral() { return .oneEmail }
+            guard let after = pane.look(), after.focused == nil else { return .left }
+            return after.onScreen.firstIndex(of: true).map { .go($0, pages: 0) } ?? .noEmail
+        }
+        for pages in 0...30 {
+            guard let focused = now.focused else { return .left }
+            if now.onScreen.indices.contains(focused + step) { return .go(focused + step, pages: pages) }
+            guard now.scroll != nil, pages < 30 else { return .end(pages: pages) }
+            guard await pane.page(by: step) else { return pane.look()?.focused == nil ? .left : .pageRefused }
+            let before = now
+            // The longer wait is for an email Mail is still loading.
+            for wait in [50, 250] {
+                await pane.wait(milliseconds: wait)
+                guard let next = pane.look() else { return .left }
+                now = next
+                if now != before { break }
+            }
+            if now == before { return .end(pages: pages) }
+        }
+        return .end(pages: 30)
+    }
+
+    /// The reading pane's scroll bar and one email in it. Mail refuses AXScrollToVisible and
+    /// the page actions, so the bar's value is set instead.
+    @MainActor
+    protocol ScrollingPane {
+        /// The email's top and bottom below the pane's top, and the pane's height; nil when unreadable.
+        func position() -> (top: Double, bottom: Double, height: Double)?
+        /// 0 (top) to 1 (bottom).
+        var scroll: Double? { get }
+        func setScroll(_ value: Double) -> Bool
+        func wait(milliseconds: Int) async
+    }
+
+    /// Scrolls so the email moves up by `points` (down when negative), or as far as the pane
+    /// goes. How long the pane is can't be read, so a small first move is measured, and every
+    /// move after it corrects the last. The points moved; nil when Mail doesn't scroll or the
+    /// email is lost.
+    @MainActor
+    static func scroll(_ pane: ScrollingPane, by points: Double) async -> Double? {
+        guard let start = pane.position()?.top, var value = pane.scroll else { return nil }
+        let way: Double = points > 0 ? 1 : -1
+        var left = points, top = start, pointsPerValue: Double?
+        for attempt in 0..<5 {
+            let forward = left > 0
+            if abs(left) <= 2 || (forward ? value > 0.9999 : value < 0.0001) { break }
+            let wanted = min(max(value + (pointsPerValue.map { left / $0 } ?? way * (attempt == 0 ? 0.01 : 0.1)), 0), 1)
+            guard pane.setScroll(wanted) else { return nil }
+            await pane.wait(milliseconds: 50)
+            guard var now = pane.position()?.top else { return nil }
+            // Mail may not have started, or still be moving: until it moved and two readings agree.
+            for _ in 0..<10 {
+                await pane.wait(milliseconds: 20)
+                guard let next = pane.position()?.top else { return nil }
+                if next == now, next != top { break }
+                now = next
+            }
+            guard let reached = pane.scroll else { return nil }
+            let ratio = (top - now) / (reached - value)
+            if ratio.isFinite, ratio > 1 { pointsPerValue = ratio }
+            // 0.01 of a pane barely longer than the window may not show; 0.1 must.
+            guard pointsPerValue != nil || attempt == 0 else { return nil }
+            left = points - (start - now)
+            (top, value) = (now, reached)
+        }
+        return start - top
+    }
+
+    /// How far a page goes: down until the email's bottom is near the pane's top, up until
+    /// its top is near the pane's bottom.
+    static func pagePoints(by step: Int, _ email: (top: Double, bottom: Double, height: Double)) -> Double {
+        step > 0 ? email.bottom - email.height * 0.1 : email.top - email.height * 0.9
+    }
+
+    /// Scrolls the email's top to the pane's top; an email all on screen stays put. Whether
+    /// it got there, or to the end of the pane with the email on screen.
+    @MainActor
+    static func reveal(_ pane: ScrollingPane) async -> Bool {
+        guard let at = pane.position() else { return false }
+        if at.top >= 0, at.bottom <= at.height { return true }
+        guard await scroll(pane, by: at.top) != nil, let now = pane.position() else { return false }
+        return now.top < now.height && now.bottom > 0
     }
 
     /// What `u` does: close a message open on its own, give the list the keyboard in the
@@ -718,7 +885,8 @@ enum MailKeys {
 
     /// The `?` list, one line a key, in the table's order.
     static let help: [(String, String)] = [
-        ("j / k  or  ⌃N / ⌃P", "next / previous message"), ("o", "open"), ("/", "search"),
+        ("j / k  or  ⌃N / ⌃P", "next / previous message"), ("⇧J / ⇧K", "next / previous email in the conversation"),
+        ("⌘J / ⌘K", "next / previous folder"), ("o", "open"), ("/", "search"),
         ("g i  g f  g s  g t  g d  g a", "All Inboxes, Flagged, All Sent, All Trash, All Drafts, All Mail"),
         ("g A  g T  g j  g u  g l  g r", "Archive, Today, All Junk, Follow Up, Send Later, Remind Me"),
         ("e  or  ]", "archive (in an inbox, clears a fired reminder)"), ("[", "archive, then the message above"), ("x", "move to Trash (in an inbox, clears a fired reminder)"),
