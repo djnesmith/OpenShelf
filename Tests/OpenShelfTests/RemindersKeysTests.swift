@@ -930,8 +930,7 @@ struct RemindersKeysTests {
         #expect(RemindersKeys.refusal(emptied, modifiers: .other, undoWaiting: true) == "a modifier is held")
     }
 
-    /// The tap: only u, z and g's Go To get the emptied-list exception, and only while an
-    /// undo waits.
+    /// The tap: u and z are taken on an emptied list only while an undo waits; g's lists always.
     @Test func onlyUZAndGoToAreTakenOffTheListWhileAnUndoWaits() {
         var emptied = Self.inList
         emptied.isReminderList = false
@@ -958,11 +957,12 @@ struct RemindersKeysTests {
         #expect(!takes(Self.key("g")))
         // * isn't taken there.
         #expect(!takes(Self.key("*")))
-        // No undo waiting: u and g go to Reminders too.
+        // No undo waiting: u goes to Reminders too; g still goes to a list.
         waiting = false
         #expect(!takes(Self.key("u")))
-        #expect(!takes(Self.key("g")))
-        #expect(calls.actions == [.undo, .undo, .goTo("Urgent"), .goTo("Today")])
+        #expect(takes(Self.key("g")))
+        #expect(takes(Self.key("l")))
+        #expect(calls.actions == [.undo, .undo, .goTo("Urgent"), .goTo("Today"), .goToList])
     }
 
     /// Only keys that change something end a typed date's undo window (David's pick,
@@ -1658,6 +1658,88 @@ struct RemindersKeysTests {
     @Test func aSecondListKeyLandsOnlyOnTheLastLook() {
         #expect(RemindersKeys.landingLooks(chained: false) == RemindersKeys.landingChecks)
         #expect(RemindersKeys.landingLooks(chained: true) == [0.8])
+    }
+
+    /// In an empty list Reminders leaves focus on its window with nothing selected (keys.log,
+    /// 2026-12-23 19:10:30Z): g l and the other g lists are taken there, and ⌘J and ⌘K.
+    @Test func gGoesToAListFromAnEmptyOne() {
+        let empty = Self.at("AXWindow") { $0.selectedCount = 0 }
+        let lists: [(String, RemindersKeys.Action)] = [("l", .goToList), ("t", .goTo("Today")), ("s", .goTo("Scheduled")), ("a", .goTo("All")),
+                                                       ("f", .goTo("Flagged")), ("u", .goTo("Urgent")), ("c", .goTo("Completed")), ("A", .goTo("Assigned to Me"))]
+        for (key, action) in lists {
+            let tap = ListTap()
+            tap.focus = empty
+            #expect(tap.takes(Self.key("g")), "g \(key)")
+            #expect(tap.takes(Self.key(key, flags: key == "A" ? .maskShift : [])), "g \(key)")
+            #expect(tap.calls.actions == [action])
+        }
+        let tap = ListTap()
+        tap.focus = empty
+        #expect(tap.takes(Self.key("j", flags: .maskCommand)))
+        #expect(tap.takes(Self.key("k", flags: .maskCommand)))
+        #expect(tap.calls.actions == [.nextList, .previousList])
+        // Every other key there still goes to Reminders: l alone moves a reminder to a list.
+        for key in ["l", "x", "e", "G", "*", "u"] { #expect(!tap.takes(Self.key(key)), "\(key)") }
+        // One that waited for the empty list to land runs too.
+        defer {
+            RemindersKeyActions.landingSince = nil
+            RemindersKeyActions.keysWhileLanding = []
+        }
+        let since = Date.now
+        var ran: [RemindersKeys.Action] = []
+        RemindersKeyActions.landingSince = since
+        RemindersKeyActions.keysWhileLanding = [.goToList]
+        RemindersKeyActions.finishLanding(since, focus: { empty }, ownPanelIsUp: { false }, run: { ran.append($0) })
+        #expect(ran == [.goToList])
+        // Never from a field, a sheet, a dialog, another app, a reminder being edited or an
+        // unread list.
+        for refused in [Self.at("AXTextField"), Self.at("AXWindow") { $0.hasSheetOrPopover = true }, Self.at("AXWindow") { $0.windowIsStandard = false },
+                        Self.at("AXWindow") { $0.hasKeyboard = false }, Self.at("AXWindow") { $0.windowListUnread = true },
+                        Self.at("AXWindow") { $0.windowListSelected = 1; $0.windowListEditing = true }] {
+            #expect(RemindersKeys.refusal(refused, modifiers: [], goesToList: true) != nil, "\(refused)")
+        }
+        #expect(RemindersKeys.refusal(empty, modifiers: .other, goesToList: true) == "a modifier is held")
+    }
+
+    /// With a list in the sidebar highlighted, g starts a command (David, 2026-12-23: "yes");
+    /// a g within a second of another key there is part of a list's name.
+    @Test func gGoesToAListFromTheSidebar() {
+        var at = Date(timeIntervalSince1970: 1000), focus = Self.sidebarNothingSelected
+        let calls = Calls(), tap = RemindersKeyTap()
+        func takes(_ text: String, undoWaiting: Bool = false) -> Bool {
+            tap.takes(type: .keyDown, event: Self.key(text), ownPanelHasKeyboard: false, helpIsOpen: false, closeHelp: {},
+                      focus: { focus }, undoWaiting: { undoWaiting }, landing: { false }, perform: { calls.actions.append($0) },
+                      escape: { calls.escapes.append($0) }, selectFirst: { calls.firstSelected.append($0) }, moveFocus: { _ in focus }, now: { at })
+        }
+        // With a reminder selected in the list beside it, or none.
+        for selected in [0, 1] {
+            focus.windowListSelected = selected
+            #expect(takes("g"))
+            #expect(takes("l"))
+            #expect(takes("g"))
+            #expect(takes("t"))
+        }
+        #expect(calls.actions == [.goToList, .goTo("Today"), .goToList, .goTo("Today")])
+        // "dog": the g is typed; after a pause g is a command again.
+        #expect(!takes("d"))
+        at += 0.3
+        #expect(!takes("o"))
+        at += 0.3
+        #expect(!takes("g"))
+        at += 1.1
+        #expect(takes("g"))
+        #expect(takes("l"))
+        // While a typed date can be undone, g is taken at once, as before.
+        #expect(!takes("d"))
+        #expect(takes("g", undoWaiting: true))
+        #expect(takes("u", undoWaiting: true))
+        #expect(Array(calls.actions.suffix(2)) == [.goToList, .goTo("Urgent")])
+        // In the reminder list there is no name to type: g right after another key is taken.
+        at += 2
+        focus = Self.inList
+        #expect(!takes("w"))
+        #expect(takes("g"))
+        #expect(takes("l"))
     }
 
     /// Right after ⌘J, the reminder still selected is in the list just left: x, e and the other

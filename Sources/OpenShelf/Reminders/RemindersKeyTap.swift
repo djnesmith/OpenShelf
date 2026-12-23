@@ -161,8 +161,13 @@ final class RemindersKeyTap {
         }
         let offList = RemindersKeys.takenOffTheList(outcome) && undoWaiting()
         let current = focus()
+        if outcome == .prefix("g"), !offList, current?.isSidebar == true, now().timeIntervalSince(lastPassedAt) < RemindersKeys.typeSelectPause {
+            passed("g right after another key (a list's name being typed?)")
+            return false
+        }
         if let refusal = RemindersKeys.refusal(current, modifiers: modifiers, undoWaiting: offList,
-                                                     landing: landing() && RemindersKeys.waitsForLanding(outcome)) {
+                                                     landing: landing() && RemindersKeys.waitsForLanding(outcome),
+                                                     goesToList: RemindersKeys.goesToList(outcome)) {
             if isMove, let moving = moveFocus(current), RemindersKeys.selectsFirstReminder(moving, modifiers: modifiers, key: key) {
                 // The sidebar's type-to-select: a j or k right after another key is part of a name.
                 if moving.isSidebar, now().timeIntervalSince(lastPassedAt) < RemindersKeys.typeSelectPause {
@@ -445,6 +450,14 @@ enum RemindersKeyActions {
         return list
     }
 
+    /// Whether a g list may go on: the rule the tap took it by, checked again now. An empty
+    /// list has no reminder list, so none is asked for.
+    static func mayGoToList() -> Bool {
+        guard let refusal = RemindersKeys.refusal(readFocus(), modifiers: [], goesToList: true) else { return true }
+        KeysLog.note("reminders: go to a list: dropped, \(refusal)")
+        return false
+    }
+
     /// j or k with no reminder selected (`RemindersKeys.selectsFirstReminder`, checked again
     /// now): the reminder list gets the keyboard and its first reminder, as landing on a list.
     static func selectFirstReminder(_ key: String) {
@@ -481,6 +494,11 @@ enum RemindersKeyActions {
             MailKeyHelp.reminders.show()
             return
         }
+        if RemindersKeys.goesToList(.act(action)) {
+            guard mayGoToList() else { return }
+            if case .goTo(let name) = action { goTo(name) } else { askSidebarList() }
+            return
+        }
         guard let list = listIfStillAllowed() else { return }
         if RemindersKeys.needsSelection(action) {
             guard let selected = selectedRows(list) else {
@@ -503,7 +521,7 @@ enum RemindersKeyActions {
         case .clearDueDate: clearDueDate()
         case .newReminder: press(RemindersKeys.newReminder)
         case .undo: undo()
-        case .showKeys, .nextList, .previousList: break
+        case .showKeys, .nextList, .previousList, .goTo, .goToList: break
         case .flag: pressFirst(RemindersKeys.flagToggle)
         case .urgent: pressFirst(RemindersKeys.urgentToggle)
         case .info: press(RemindersKeys.info)
@@ -512,9 +530,7 @@ enum RemindersKeyActions {
         case .outdent: press(RemindersKeys.outdent)
         case .search: press(RemindersKeys.search)
         case .priority(let name): press(RemindersKeys.priorityMenu + [name])
-        case .goTo(let name): goTo(name)
         case .moveToList: askList(list)
-        case .goToList: askSidebarList()
         case .selectAll: press(RemindersKeys.selectAll)
         case .selectNone: AXUIElementSetAttributeValue(list, kAXSelectedRowsAttribute as CFString, [] as CFArray)
         }
@@ -622,7 +638,7 @@ enum RemindersKeyActions {
     /// Why a key that waited isn't run now: the rule the tap has for it.
     private static func waitingRefusal(_ action: RemindersKeys.Action, focus: RemindersKeys.Focus?, offList: Bool) -> String? {
         guard action == .nextList || action == .previousList else {
-            return RemindersKeys.refusal(focus, modifiers: [], undoWaiting: offList)
+            return RemindersKeys.refusal(focus, modifiers: [], undoWaiting: offList, goesToList: RemindersKeys.goesToList(.act(action)))
         }
         switch RemindersKeys.listKeyPlan(focus) {
         case .act: return nil
@@ -1131,7 +1147,8 @@ enum RemindersKeyActions {
         let titles = shown.rows.compactMap(sidebarName)
         guard !RemindersKeys.listNames(titles).isEmpty else { return say("Can't go to a list", "The sidebar shows no lists", image: "list.bullet") }
         pickList(titles) { name in
-            guard listIfStillAllowed() != nil, let (sidebar, rows) = sidebarRows(),
+            guard mayGoToList() else { return say("Didn't go to the list", "Reminders' window no longer has the keyboard", image: "list.bullet") }
+            guard let (sidebar, rows) = sidebarRows(),
                   let row = rows.first(where: { sidebarName($0) == name }) else {
                 return say("Didn't go to the list", "It's no longer in the sidebar", image: "list.bullet")
             }

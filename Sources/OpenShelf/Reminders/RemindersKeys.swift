@@ -233,7 +233,12 @@ enum RemindersKeys {
     /// `landing`: after Go To or g l, while OpenShelf waits for the new list, Reminders has
     /// focus on its window; a key that waits for the list (`waitsForLanding`) is taken there
     /// too, never sent to Reminders, and run once the list has landed if focus is on it.
-    static func refusal(_ focus: Focus?, modifiers: MailKeys.Modifiers, undoWaiting: Bool = false, landing: Bool = false) -> String? {
+    /// `goesToList`: g and the g lists (`goesToList(_:)`) need no reminder, so they are taken
+    /// in an empty list too, on its outline or on the window, where Reminders leaves focus
+    /// (David, 2026-12-23: "when i am in a list that is empty g l does not work"; keys.log
+    /// 19:10:30Z: "focus is AXWindow, not the reminder list"), and on the sidebar (asked
+    /// whether g should start a command there, not a list's name: "yes").
+    static func refusal(_ focus: Focus?, modifiers: MailKeys.Modifiers, undoWaiting: Bool = false, landing: Bool = false, goesToList: Bool = false) -> String? {
         guard let focus else { return "focus can't be read" }
         guard focus.hasKeyboard else { return "Reminders doesn't have the keyboard" }
         guard modifiers.isEmpty || modifiers == .shift else { return "a modifier is held" }
@@ -249,6 +254,7 @@ enum RemindersKeys {
         if focus.role == "AXWindow", focus.windowListSelected > 0 {
             return focus.windowListEditing ? "a reminder is being edited" : nil
         }
+        if goesToList, focus.role == "AXWindow" || focus.role == "AXOutline" { return nil }
         guard focus.role == "AXOutline" else { return "focus is \(focus.role ?? "nothing"), not the reminder list" }
         if undoWaiting { return nil }
         guard focus.isReminderList else { return focus.isSidebar ? "focus is the sidebar" : "focus is not the reminder list" }
@@ -273,7 +279,7 @@ enum RemindersKeys {
     /// outline; not checked in Reminders). A j or k within this long of a key that went to
     /// Reminders is part of a name and passes; and after j or k has selected the first
     /// reminder, any other key within this long passes, so "keep" can't complete it with
-    /// its e. Seconds.
+    /// its e. A g in the sidebar passes the same way. Seconds.
     static let typeSelectPause: TimeInterval = 1
 
     /// Keys that act on the selected reminders. With none selected, Reminders turns their
@@ -616,6 +622,14 @@ enum RemindersKeys {
     static func waitsForLanding(_ outcome: Outcome) -> Bool {
         switch outcome {
         case .prefix("g"), .act(.next), .act(.previous), .act(.firstReminder), .act(.lastReminder), .act(.goTo), .act(.goToList): true
+        default: false
+        }
+    }
+
+    /// The keys that go to a list whatever is selected: g, g l and View › Go To's.
+    static func goesToList(_ outcome: Outcome) -> Bool {
+        switch outcome {
+        case .prefix("g"), .act(.goToList), .act(.goTo): true
         default: false
         }
     }
