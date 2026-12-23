@@ -896,7 +896,7 @@ enum MailKeys {
         ("e  or  ]", "archive (in an inbox, clears a fired reminder)"), ("[", "archive, then the message above"), ("x", "move to Trash (in an inbox, clears a fired reminder)"),
         ("r / a / f", "reply / reply all / forward"), ("s", "flag"), ("b", "snooze"),
         ("v  or  l", "move to a mailbox"), ("m", "mute"), ("!", "junk"),
-("⇧U", "mark read / unread (toggles)"), ("⇧B", "clear the reminder"), ("⇧X", MailUnsubscribe.bannerHelp), ("u  or  z", "undo"), ("c", "new message"), ("⇧N", "get new mail in all accounts"),
+("⇧U", "mark read / unread (toggles)"), ("⇧B", "clear the reminder"), ("⇧X", "unsubscribe with Mail's button (Mail asks first)"), ("u  or  z", "undo"), ("c", "new message"), ("⇧N", "get new mail in all accounts"),
         ("* a", "select all"), ("* n", "select none"),
         ("Esc", "close a message window; else back to the list (from search too); in the list, select none (several selected)"), ("g g  /  G", "first / last message"), ("?", "this list"),
     ]

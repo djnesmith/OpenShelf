@@ -141,12 +141,9 @@ enum MailUnsubscribe {
 }
 
 /// ⇧X: unsubscribe with the button Mail shows above a mailing list's message. Mail does the
-/// unsubscribing; OpenShelf sends nothing and blocks nobody.
+/// unsubscribing; OpenShelf sends nothing and blocks nobody. Mail asks before it unsubscribes,
+/// so OpenShelf doesn't (David, 2026-12-23: "mail already has one"), and never answers Mail's.
 extension MailUnsubscribe {
-    /// OpenShelf asks "Unsubscribe from <sender>?" first. False: Mail's button is pressed at once.
-    nonisolated static let asksFirst = true
-    nonisolated static let bannerHelp = "unsubscribe with Mail's button" + (asksFirst ? " (asks first)" : "")
-
     /// What Mail's viewer shows. Anything unread is `unread`, never a guess.
     enum Banner {
         case button(DialogNode)
@@ -172,7 +169,6 @@ extension MailUnsubscribe {
 
     enum BannerResult: Equatable {
         case pressed(sender: String)
-        case cancelled
         case nothing(String)
         /// Mail answered the press with an error. It may still have acted, so no second try.
         case unsure(String)
@@ -210,25 +206,18 @@ extension MailUnsubscribe {
         button.names.contains(unsubscribeTitle) || button.children.contains { $0.staticText == unsubscribeTitle }
     }
 
-    /// Asks about the one selected message, then presses Mail's button once. The button is
+    /// Presses Mail's button once, for the one selected message. The button is
     /// found before the last look at the selection, and nothing waits between that look and
     /// the press, so a message chosen meanwhile is never the one unsubscribed. `settle`
     /// waits first: right after j the pane can still show the message before.
-    static func pressBanner(asksFirst: Bool = asksFirst, selection: () async -> Selection, find: () -> Banner,
-                            ask: (String) -> Bool, settle: () async -> Void) async -> BannerResult {
+    static func pressBanner(selection: () async -> Selection, find: () -> Banner, settle: () async -> Void) async -> BannerResult {
         if let refusal = refusal(find()) { return .nothing(refusal) }
-        let asked = await selection()
-        guard case .messages(let picked) = asked else { return .nothing(refusal(asked)) }
-        guard picked.count == 1, !picked[0].id.isEmpty, !picked[0].sender.isEmpty else { return .nothing(refusal(asked)) }
-        if asksFirst {
-            // Mail can take seconds to answer: no question over another app or message.
-            if let refusal = refusal(find()) { return .nothing(refusal) }
-            guard ask("Unsubscribe from \(picked[0].sender)?") else { return .cancelled }
-        }
+        let meant = await selection()
+        guard case .messages(let picked) = meant, picked.count == 1, !picked[0].id.isEmpty, !picked[0].sender.isEmpty else { return .nothing(refusal(meant)) }
         await settle()
         let now = find()
         guard case .button(let button) = now else { return .nothing(refusal(now) ?? "") }
-        guard await selection() == asked else { return .nothing("A different message is selected now") }
+        guard await selection() == meant else { return .nothing("A different message is selected now") }
         let press = button.pressReporting()
         return press.ok ? .pressed(sender: picked[0].sender) : .unsure(press.detail)
     }
@@ -244,7 +233,7 @@ extension MailUnsubscribe {
         }
     }
 
-    /// Why `selection` isn't one message to ask about.
+    /// Why `selection` isn't one message to act on.
     static func refusal(_ selection: Selection) -> String {
         switch selection {
         case .failed(let problem): problem
@@ -278,22 +267,12 @@ extension MailUnsubscribe {
         bannerIsRunning = true
         Task { @MainActor in
             defer { bannerIsRunning = false }
-            let result = await pressBanner(selection: { selection(await MailScript.run("selected with senders", MailScripts.selectedWithSenders)) }, find: find, ask: { question in
-                let alert = NSAlert()
-                alert.messageText = question
-                alert.addButton(withTitle: unsubscribeTitle)
-                alert.addButton(withTitle: "Cancel")
-                NSApp.activate()
-                defer { mail.activate() }
-                return alert.runModal() == .alertFirstButtonReturn
-            }, settle: { try? await Task.sleep(for: .milliseconds(500)) })
+            let result = await pressBanner(selection: { selection(await MailScript.run("selected with senders", MailScripts.selectedWithSenders)) }, find: find, settle: { try? await Task.sleep(for: .milliseconds(500)) })
             // Never the sender or the subject.
             switch result {
             case .pressed(let sender):
                 KeysLog.note("⇧X: Mail's Unsubscribe pressed")
                 tell("Asked Mail to unsubscribe", sender)
-            case .cancelled:
-                KeysLog.note("⇧X: cancelled")
             case .nothing(let reason):
                 KeysLog.note("⇧X: nothing done, \(reason)")
                 tell("Nothing done", reason)
@@ -325,7 +304,7 @@ extension MailUnsubscribe {
         walk(window, depth: 0)
         if lines.count >= 300 { lines.append("  stopped at 300 lines") }
         let found = switch banner(in: window) {
-        case .button: "one, ⇧X would ask"
+        case .button: "one, ⇧X would press it"
         case let other: refusal(other) ?? ""
         }
         return ["Unsubscribe button outside the emails: \(found)"] + lines

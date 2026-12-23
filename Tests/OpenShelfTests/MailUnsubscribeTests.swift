@@ -133,7 +133,7 @@ struct MailUnsubscribeTests {
         #expect(text.contains("AXGroup id=banner\n") && text.contains("AXButton “Unsubscribe”") && text.contains("AXButton ‹9 characters›"))
         #expect(text.contains("id=‹13 characters›") && text.contains("(not read)"))
         #expect(!text.contains("Ann") && !text.contains("ann@"))
-        #expect(MailUnsubscribe.checkLines(Self.viewer([Button()]))[0] == "Unsubscribe button outside the emails: one, ⇧X would ask")
+        #expect(MailUnsubscribe.checkLines(Self.viewer([Button()]))[0] == "Unsubscribe button outside the emails: one, ⇧X would press it")
         let long = MailUnsubscribe.checkLines(Self.viewer((0..<400).map { _ in Node("AXGroup") }))
         #expect(long.last == "  stopped at 300 lines")
     }
@@ -141,32 +141,24 @@ struct MailUnsubscribeTests {
     static let news = MailUnsubscribe.Picked(id: "<a@x>", sender: "news@shop.example")
     static let other = MailUnsubscribe.Picked(id: "<b@x>", sender: "b@y.example")
 
-    @Test func pressesOnceAfterTheQuestion() async {
+    @Test func pressesOnceForOneMessage() async {
         let button = Button()
         var selected = MailUnsubscribe.Selection.messages([Self.news])
-        var questions: [String] = [], settled = 0
-        func run(asksFirst: Bool = true, _ answer: Bool) async -> MailUnsubscribe.BannerResult {
-            await MailUnsubscribe.pressBanner(asksFirst: asksFirst, selection: { selected }, find: { .button(button) },
-                                              ask: { questions.append($0); return answer }, settle: { settled += 1 })
+        func run() async -> MailUnsubscribe.BannerResult {
+            await MailUnsubscribe.pressBanner(selection: { selected }, find: { .button(button) }, settle: {})
         }
-        #expect(await run(false) == .cancelled)
-        #expect(button.presses == 0)
-        #expect(await run(true) == .pressed(sender: "news@shop.example"))
-        #expect(button.presses == 1 && settled == 1)
-        #expect(questions == ["Unsubscribe from news@shop.example?", "Unsubscribe from news@shop.example?"])
-        // With the question off it still waits for the pane before the press.
-        #expect(await run(asksFirst: false, false) == .pressed(sender: "news@shop.example"))
-        #expect(button.presses == 2 && settled == 2 && questions.count == 2)
-        // None or several selected, no sender or id, or a script that failed: no question.
+        #expect(await run() == .pressed(sender: "news@shop.example"))
+        #expect(button.presses == 1)
+        // None or several selected, no sender or id, or a script that failed: no press.
         for (now, reason) in [(MailUnsubscribe.Selection.messages([]), "No message is selected"),
                               (.messages([Self.news, Self.other]), "Several emails are selected, or a conversation"),
                               (.messages([.init(id: "<a@x>", sender: "")]), "Mail didn't say who sent this"),
                               (.messages([.init(id: "", sender: "a@b.example")]), "Mail didn't say who sent this"),
                               (.failed("Mail's script failed"), "Mail's script failed")] {
             selected = now
-            #expect(await run(true) == .nothing(reason))
+            #expect(await run() == .nothing(reason))
         }
-        #expect(button.presses == 2 && questions.count == 2)
+        #expect(button.presses == 1)
     }
 
     @Test func readsTheSelectionWithItsSenders() {
@@ -187,31 +179,29 @@ struct MailUnsubscribeTests {
         func run(_ looks: [MailUnsubscribe.Banner], _ selections: [[MailUnsubscribe.Picked]] = [[Self.news], [Self.news]]) async -> MailUnsubscribe.BannerResult {
             steps = []
             return await MailUnsubscribe.pressBanner(
-                asksFirst: true,
                 selection: { defer { steps.append("select") }; return .messages(selections[steps.filter { $0 == "select" }.count]) },
                 find: { defer { steps.append("find") }; return looks[steps.filter { $0 == "find" }.count] },
-                ask: { _ in steps.append("ask"); return true }, settle: { steps.append("settle") })
+                settle: { steps.append("settle") })
         }
         let button = Button(), found = MailUnsubscribe.Banner.button(button)
         for banner in [MailUnsubscribe.Banner.none, .conversation, .unread, .unavailable] {
             let reason = MailUnsubscribe.BannerResult.nothing(MailUnsubscribe.refusal(banner) ?? "?")
             #expect(await run([banner]) == reason)
             #expect(steps == ["find"])
-            // Before the question: Mail left while its script ran.
+            // Gone, or Mail left, while the pane settled.
             #expect(await run([found, banner]) == reason)
-            #expect(steps == ["find", "select", "find"])
-            #expect(await run([found, found, banner]) == reason)
+            #expect(steps == ["find", "select", "settle", "find"])
         }
-        #expect(await run([found, found, found], [[Self.news], [Self.other]]) == .nothing("A different message is selected now"))
-        #expect(await run([found, found, found], [[Self.news], [Self.news, Self.other]]) == .nothing("A different message is selected now"))
+        #expect(await run([found, found], [[Self.news], [Self.other]]) == .nothing("A different message is selected now"))
+        #expect(await run([found, found], [[Self.news], [Self.news, Self.other]]) == .nothing("A different message is selected now"))
         #expect(button.presses == 0)
         // The pane settles first, and the look at the selection is the last thing before the press.
-        #expect(await run([found, found, found]) == .pressed(sender: "news@shop.example"))
-        #expect(steps == ["find", "select", "find", "ask", "settle", "find", "select"])
+        #expect(await run([found, found]) == .pressed(sender: "news@shop.example"))
+        #expect(steps == ["find", "select", "settle", "find", "select"])
         #expect(button.presses == 1)
         // An error from Mail is never tried again.
         let failing = Button(works: false), broken = MailUnsubscribe.Banner.button(failing)
-        #expect(await run([broken, broken, broken]) == .unsure("AXError -25204"))
+        #expect(await run([broken, broken]) == .unsure("AXError -25204"))
         #expect(failing.presses == 1)
     }
 }
