@@ -19,6 +19,8 @@ final class RemindersKeyTap {
     /// The last key taken: its repeats are taken too, even once focus has moved (a held c
     /// would otherwise type into the new reminder's title).
     private var heldKey: Character?
+    /// The key held down is a ⌘J or ⌘K that was taken.
+    private var heldListKey = false
     /// When a key last went to Reminders, and when j or k last selected the first reminder
     /// (`RemindersKeys.typeSelectPause`).
     private var lastPassedAt = Date.distantPast
@@ -117,7 +119,18 @@ final class RemindersKeyTap {
         // A held key that was taken stays taken, wherever focus went after its first press
         // (a held b would type into the Due Date prompt, a held c into the new title).
         let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
-        if !isRepeat { heldKey = nil }
+        if !isRepeat {
+            heldKey = nil
+            heldListKey = false
+        }
+        let commandOnly = flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]) == .maskCommand
+        if let action = RemindersKeys.commandAction(key, commandOnly: commandOnly) {
+            pending = nil
+            return takesListKey(action, isRepeat: isRepeat, ownPanelHasKeyboard: ownPanelHasKeyboard, helpIsOpen: helpIsOpen,
+                                closeHelp: closeHelp, focus: focus, landing: landing(), perform: perform)
+        }
+        // ⌘ let go first: the j or k still held does nothing.
+        if isRepeat, heldListKey { return true }
         if isRepeat, key == heldKey, !(RemindersKeys.single[key].map(RemindersKeys.repeats) ?? false) { return true }
         // One of OpenShelf's own panels (the Due Date prompt) has the keyboard: every key is
         // typed there.
@@ -175,12 +188,34 @@ final class RemindersKeyTap {
             heldKey = key
             return true
         case .act(let action):
-            // A held key: its repeats are taken and do nothing, except j and k.
+            // A held key: its repeats are taken and do nothing, except j and k (⌘J and ⌘K above).
             if isRepeat, !RemindersKeys.repeats(action) { return true }
             heldKey = key
             perform(action)
             return true
         }
+    }
+
+    /// ⌘J and ⌘K, by `RemindersKeys.listKeyPlan`. Held, they go on once each list has landed.
+    private func takesListKey(_ action: RemindersKeys.Action, isRepeat: Bool, ownPanelHasKeyboard: Bool, helpIsOpen: Bool,
+                              closeHelp: @MainActor () -> Void, focus: @MainActor () -> RemindersKeys.Focus?, landing: Bool,
+                              perform: @MainActor (RemindersKeys.Action) -> Void) -> Bool {
+        // Repeats of a taken key stay taken, wherever focus went.
+        let heldTaken = isRepeat && heldListKey
+        if ownPanelHasKeyboard, !helpIsOpen { return heldTaken }
+        if heldTaken, landing { return true }
+        if helpIsOpen { closeHelp() }
+        switch RemindersKeys.listKeyPlan(focus()) {
+        case .pass(let reason):
+            passed(reason)
+            return heldTaken
+        case .drop(let reason):
+            note("list key taken, nothing done: \(reason)")
+        case .act:
+            if !helpIsOpen { perform(action) }
+        }
+        heldListKey = true
+        return true
     }
 }
 
@@ -210,6 +245,14 @@ enum RemindersKeyActions {
     /// A list is landing: until `finishLanding`, which the landing's task always runs once it
     /// has landed or after its last look (0.8 s after Go To or g l).
     static var landing: Bool { landingSince != nil }
+    /// The list landing now came from ⌘J or ⌘K; set by tests too.
+    static var landingByListKey = false
+
+    /// A key on the selected reminders, typed before ⌘J's or ⌘K's list shows: the reminder
+    /// still selected is in the list just left, so it does nothing.
+    static func isTooSoon(_ action: RemindersKeys.Action) -> Bool {
+        landing && landingByListKey && RemindersKeys.needsSelection(action)
+    }
 
     /// ⇧B's clear, for u: one level. Set by tests too.
     static var clearUndo: RemindersKeys.ClearUndo?
@@ -240,12 +283,14 @@ enum RemindersKeyActions {
         return app
     }
 
-    static func hasKeyboard(pid: pid_t) -> Bool {
+    /// Whether Reminders has the keyboard; nil when it can't be read.
+    static func hasKeyboard(pid: pid_t) -> Bool? {
         let systemWide = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(systemWide, 0.1)
-        guard let focused = AXMenuNode.element(systemWide, kAXFocusedApplicationAttribute) else { return false }
+        guard let focused = AXMenuNode.element(systemWide, kAXFocusedApplicationAttribute) else { return nil }
         var focusedPid: pid_t = 0
-        return AXUIElementGetPid(focused, &focusedPid) == .success && focusedPid == pid
+        guard AXUIElementGetPid(focused, &focusedPid) == .success else { return nil }
+        return focusedPid == pid
     }
 
     /// The rows of `outline`, or nil with why in keys.log under `name` (a key, never a title).
@@ -327,8 +372,7 @@ enum RemindersKeyActions {
     }
 
     /// Reminders as the key rule needs it; nil when it can't be read. Reads the role first:
-    /// anywhere but an outline, the window itself or the search field (typing in a field),
-    /// nothing more is read.
+    /// typing in a field other than the search field, nothing more is read.
     static func readFocus() -> RemindersKeys.Focus? {
         guard let reminders = RemindersApp.running, let app = app(),
               let focused = AXMenuNode.element(app, kAXFocusedUIElementAttribute) else { return nil }
@@ -336,13 +380,14 @@ enum RemindersKeyActions {
         var focus = RemindersKeys.Focus(hasKeyboard: true, role: role, isEditable: false, isReminderList: false,
                                         windowIsStandard: true, hasSheetOrPopover: false)
         focus.subrole = AXMenuNode.string(focused, kAXSubroleAttribute)
-        guard role == "AXOutline" || role == "AXWindow" || RemindersKeys.isSearchField(focus) else { return focus }
+        let isSearch = RemindersKeys.isSearchField(focus)
+        if let role, MailKeys.textRoles.contains(role), !isSearch { return focus }
         let window = AXMenuNode.element(app, kAXFocusedWindowAttribute)
-        focus.hasKeyboard = hasKeyboard(pid: reminders.processIdentifier)
-        focus.windowIsStandard = window.flatMap { AXMenuNode.string($0, kAXSubroleAttribute) } == kAXStandardWindowSubrole
         // The search field: the sheet walk waits for leaveSearch, off the typing path.
-        guard !RemindersKeys.isSearchField(focus) else { return focus }
-        focus.hasSheetOrPopover = MailKeyTap.hasSheetOrPopover(app)
+        focus.setReads(keyboard: hasKeyboard(pid: reminders.processIdentifier),
+                       windowSubrole: window.flatMap { AXMenuNode.string($0, kAXSubroleAttribute) },
+                       sheetOrPopover: isSearch ? false : MailKeyTap.sheetOrPopover(app))
+        guard role == "AXOutline" || role == "AXWindow" else { return focus }
         // The window itself (after Go To, or Command-Tab back): its reminder list's selection.
         guard role == "AXOutline" else {
             if let window, let list = reminderList(in: window, depth: 0) {
@@ -417,11 +462,16 @@ enum RemindersKeyActions {
     }
 
     static func perform(_ action: RemindersKeys.Action) {
+        if isTooSoon(action) {
+            KeysLog.note("reminders: \(action): not done, the next list is still loading")
+            return say("Nothing done", "The list was still loading", image: "list.bullet")
+        }
         if waitForLanding(action) { return }
         if keyActed(action) {
             KeysLog.note("reminders: clear due date: u during the watch: dropped, another key came")
             say("Undo not pressed", "Another key came before Reminders' Undo showed the clear", image: "calendar")
         }
+        if action == .nextList || action == .previousList { return moveList(by: action == .nextList ? 1 : -1) }
         switch RemindersKeys.offListRoute(action, undoWaiting: dueDateUndoWaiting) {
         case .undoTypedDate: return undo()
         case .goTo(let name): goTo(name); return
@@ -453,7 +503,7 @@ enum RemindersKeyActions {
         case .clearDueDate: clearDueDate()
         case .newReminder: press(RemindersKeys.newReminder)
         case .undo: undo()
-        case .showKeys: break
+        case .showKeys, .nextList, .previousList: break
         case .flag: pressFirst(RemindersKeys.flagToggle)
         case .urgent: pressFirst(RemindersKeys.urgentToggle)
         case .info: press(RemindersKeys.info)
@@ -506,18 +556,23 @@ enum RemindersKeyActions {
     /// It is looked for at each of `landingChecks` and landed on once it differs from the
     /// list before (or at the last look), unless David has moved on (`landsNow`). An empty
     /// list has no reminder list: nothing is selected and keys.log says so.
-    static func goToList(_ press: () -> Bool) {
+    /// `byListKey`: ⌘J or ⌘K. Pressed while the list before still lands, its landing takes
+    /// that one's place.
+    static func goToList(byListKey: Bool = false, _ press: () -> Bool) {
+        let chained = byListKey && landing
         let before = listShownNow()?.shown
         guard press() else { return }
         let since = Date.now
         landingSince = since
+        landingByListKey = byListKey
         Task { @MainActor in
             // The keys that waited run once it has landed, or failed to: then each is
             // refused as it would be without the wait (keys.log says why).
             defer { finishLanding(since) }
             var waited: TimeInterval = 0
-            for check in RemindersKeys.landingChecks {
+            for check in RemindersKeys.landingLooks(chained: chained) {
                 try? await Task.sleep(for: .milliseconds(Int((check - waited) * 1000)))
+                guard landingSince == since else { return }
                 waited = check
                 guard let (list, shown) = listShownNow() else { continue }
                 let last = check == RemindersKeys.landingChecks.last
@@ -557,11 +612,21 @@ enum RemindersKeyActions {
                 return KeysLog.note("reminders: landed on a list: \(waiting.count - index) key(s) wait for the next list")
             }
             let offList = RemindersKeys.takenOffTheList(.act(action)) && dueDateUndoWaiting
-            if let refusal = ownPanelIsUp() ? "an OpenShelf panel is up"
-                : RemindersKeys.refusal(focus(), modifiers: [], undoWaiting: offList) {
+            if let refusal = ownPanelIsUp() ? "an OpenShelf panel is up" : waitingRefusal(action, focus: focus(), offList: offList) {
                 return KeysLog.note("reminders: landed on a list: \(waiting.count - index) waiting key(s) dropped, \(refusal)")
             }
             run(action)
+        }
+    }
+
+    /// Why a key that waited isn't run now: the rule the tap has for it.
+    private static func waitingRefusal(_ action: RemindersKeys.Action, focus: RemindersKeys.Focus?, offList: Bool) -> String? {
+        guard action == .nextList || action == .previousList else {
+            return RemindersKeys.refusal(focus, modifiers: [], undoWaiting: offList)
+        }
+        switch RemindersKeys.listKeyPlan(focus) {
+        case .act: return nil
+        case .pass(let reason), .drop(let reason): return reason
         }
     }
 
@@ -1076,6 +1141,44 @@ enum RemindersKeyActions {
                 KeysLog.note("reminders: g l: sidebar row \(result == .success ? "selected" : "AXError \(result.rawValue)")")
                 return result == .success
             }
+        }
+    }
+
+    /// ⌘J and ⌘K: the next or previous list's row is selected in the sidebar, as g l does, and
+    /// its first reminder. A press while the list before still lands goes on from that one.
+    /// Never on a guess: with the sidebar or its selection unread nothing moves.
+    static func moveList(by step: Int) {
+        let name = step > 0 ? "⌘J" : "⌘K"
+        func notMoved(_ reason: String, _ toast: String) {
+            KeysLog.note("reminders: \(name): not moved, \(reason)")
+            say("Can't change lists", toast, image: "list.bullet")
+        }
+        guard RemindersKeys.listKeyPlan(readFocus()) == .act else {
+            return KeysLog.note("reminders: \(name): dropped, focus moved")
+        }
+        guard let (sidebar, rows) = sidebarRows() else {
+            return notMoved("no sidebar found (hidden, or it can't be read)", "Reminders' sidebar is hidden or can't be read")
+        }
+        let selected = selectedRows(sidebar)
+        let current = selected?.first.flatMap { row in rows.firstIndex { CFEqual($0, row) } }
+        let target: Int
+        switch RemindersKeys.listMove(selected: selected?.count, current: current, step: step, count: rows.count,
+                                      isList: { cellIdentifier(rows[$0]) == RemindersKeys.listCell }) {
+        case .go(let row): target = row
+        case .onlyList: return KeysLog.note("reminders: \(name): not moved, it is the only list")
+        case .refused(let reason, let toast): return notMoved(reason, toast)
+        }
+        goToList(byListKey: true) {
+            let result = AXUIElementSetAttributeValue(sidebar, kAXSelectedRowsAttribute as CFString, [rows[target]] as CFArray)
+            // Read back: Reminders can answer late, or answer yes and keep the row it had.
+            let took = selectedRows(sidebar)?.contains { CFEqual($0, rows[target]) } == true
+            guard took else {
+                notMoved("sidebar row \(target + 1) of \(rows.count) not selected (AXError \(result.rawValue))", "Reminders didn't change lists")
+                return false
+            }
+            AXUIElementPerformAction(rows[target], "AXScrollToVisible" as CFString)
+            KeysLog.note("reminders: \(name): sidebar row \(target + 1) of \(rows.count), selected")
+            return true
         }
     }
 

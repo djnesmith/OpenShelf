@@ -17,6 +17,8 @@ enum RemindersKeys {
         /// View › Go To › this item.
         case goTo(String)
         case selectAll, selectNone
+        /// ⌘J and ⌘K: the next or previous of the sidebar's lists.
+        case nextList, previousList
     }
 
     enum Outcome: Equatable, Sendable {
@@ -69,6 +71,79 @@ enum RemindersKeys {
         }
         if key == "g" || key == "*" { return .prefix(key) }
         return single[key].map(Outcome.act) ?? .pass
+    }
+
+    // MARK: ⌘J and ⌘K
+
+    /// ⌘J and ⌘K (David, 2026-12-23: "i want to move through the lists up and down with
+    /// command k and command j"). `commandOnly`: ⌘ and no other modifier but Caps Lock or fn.
+    static func commandAction(_ key: Character, commandOnly: Bool) -> Action? {
+        guard commandOnly else { return nil }
+        switch key {
+        case "j", "J": return .nextList
+        case "k", "K": return .previousList
+        default: return nil
+        }
+    }
+
+    enum ListKeyPlan: Equatable {
+        case act
+        /// Reminders gets the key.
+        case pass(String)
+        /// Taken, and nothing done.
+        case drop(String)
+    }
+
+    /// What ⌘J or ⌘K does. Reminders' own ⌘K is Edit › Mark Due Date As › This Weekend, so
+    /// a ⌘K let through can change a reminder's date (David, 2026-12-23, asked whether it may
+    /// stop meaning that in the list: "yes"). It is let through only when a place that should
+    /// have it was seen: a text field, a sheet or popover, a dialog, another app. Anything
+    /// unread, and focus anywhere else, is dropped.
+    static func listKeyPlan(_ focus: Focus?) -> ListKeyPlan {
+        guard let focus, let role = focus.role else { return .drop("focus can't be read") }
+        if focus.isEditable || MailKeys.textRoles.contains(role) { return .pass("focus is a text field") }
+        if role == "AXPopover" || role == "AXSheet" { return .pass("a sheet or popover is up") }
+        guard !focus.isUnread else { return .drop("Reminders can't be read") }
+        guard focus.hasKeyboard else { return .pass("Reminders doesn't have the keyboard") }
+        guard !focus.hasSheetOrPopover else { return .pass("a sheet or popover is up") }
+        guard focus.windowIsStandard else { return .pass("the window isn't a standard window") }
+        guard role == "AXOutline" || role == "AXWindow" else { return .drop("focus is \(role), not a list or the window") }
+        // The window has the keyboard, not the title, but its reminder still looks edited.
+        if role == "AXWindow", focus.windowListEditing { return .drop("a reminder is being edited") }
+        return .act
+    }
+
+    /// The cell of one of David's lists in the sidebar, shared and custom smart lists too
+    /// (Check Reminders, every look). Account headings, groups, Recently Deleted and Tags
+    /// have other cells; the Today, Scheduled … tiles are one row with none.
+    static let listCell = "TTRMAccountsListsTableCellView"
+
+    /// The sidebar row ⌘J (`step` 1) or ⌘K (-1) goes to: the next list that way, wrapping at
+    /// the ends as Mail's folders do; from no selected row (a tile is shown) the first or
+    /// last. Nil: no list. The same row: it is the only one.
+    static func listRow(current: Int?, step: Int, count: Int, isList: (Int) -> Bool) -> Int? {
+        targetRow(current: current, step: step, count: count, isReminder: isList)
+            ?? targetRow(current: nil, step: step, count: count, isReminder: isList)
+    }
+
+    enum ListMove: Equatable {
+        case go(Int)
+        case onlyList
+        /// Why, for keys.log and for the toast.
+        case refused(String, toast: String)
+    }
+
+    /// Where ⌘J or ⌘K goes from the sidebar's selection: `selected` rows (nil: unread), the
+    /// first of them at `current` (nil: not among the rows read). Never a guess.
+    static func listMove(selected: Int?, current: Int?, step: Int, count: Int, isList: (Int) -> Bool) -> ListMove {
+        guard let selected else { return .refused("the sidebar's selection can't be read", toast: "Reminders' sidebar can't be read") }
+        guard selected == 0 || current != nil else {
+            return .refused("the selected row isn't among the sidebar's rows", toast: "Reminders' sidebar can't be read")
+        }
+        guard let row = listRow(current: current, step: step, count: count, isList: isList) else {
+            return .refused("no row of \(count) in the sidebar reads as a list", toast: "The sidebar shows no lists")
+        }
+        return row == current ? .onlyList : .go(row)
     }
 
     // MARK: Menu items
@@ -134,6 +209,17 @@ enum RemindersKeys {
         var windowListEditing: Bool = false
         /// The window's reminder list was found but its selection can't be read: keys pass.
         var windowListUnread: Bool = false
+        /// `hasKeyboard`, `windowIsStandard` or `hasSheetOrPopover` couldn't be read and holds
+        /// the value that lets a key pass.
+        var isUnread: Bool = false
+
+        /// Takes the three reads in; nil is one that failed.
+        mutating func setReads(keyboard: Bool?, windowSubrole: String?, sheetOrPopover: Bool?) {
+            hasKeyboard = keyboard ?? false
+            windowIsStandard = windowSubrole == "AXStandardWindow"
+            hasSheetOrPopover = sheetOrPopover ?? true
+            isUnread = keyboard == nil || windowSubrole == nil || sheetOrPopover == nil
+        }
     }
 
     /// Why a key goes to Reminders, or nil when it is taken. Taken while the reminders
@@ -200,7 +286,7 @@ enum RemindersKeys {
         }
     }
 
-    /// A held key repeats: only j and k repeat; any other key's repeats do nothing, so a
+    /// A held key repeats: only j and k repeat (⌘J and ⌘K: `takesListKey`); any other key's repeats do nothing, so a
     /// held x never deletes the next reminder.
     static func repeats(_ action: Action) -> Bool {
         action == .next || action == .previous
@@ -518,7 +604,7 @@ enum RemindersKeys {
     /// get changed, so they end it.
     static func endsDueDateUndo(_ action: Action) -> Bool {
         switch action {
-        case .next, .previous, .firstReminder, .lastReminder, .goTo, .goToList, .selectAll, .selectNone, .showKeys, .undo: false
+        case .next, .previous, .firstReminder, .lastReminder, .goTo, .goToList, .nextList, .previousList, .selectAll, .selectNone, .showKeys, .undo: false
         default: true
         }
     }
@@ -793,6 +879,12 @@ enum RemindersKeys {
     /// When to look for the new list after Go To or g l (seconds after the press).
     static let landingChecks: [TimeInterval] = [0.15, 0.4, 0.8]
 
+    /// The looks for one press. `chained`: ⌘J or ⌘K again while the list before still lands.
+    /// That one may show up first and pass for the new one, so only the last look counts.
+    static func landingLooks(chained: Bool) -> [TimeInterval] {
+        chained ? Array(landingChecks.suffix(1)) : landingChecks
+    }
+
     /// What tells the new list from the one shown before the press: its row count and its
     /// first reminder's title (in memory only, never logged).
     struct ListShown: Equatable {
@@ -854,6 +946,7 @@ enum RemindersKeys {
         ("j / k  or  ⌃N / ⌃P", "next / previous reminder"), ("g g  /  G", "first / last reminder"),
         ("g t  g s  g a  g f", "Today, Scheduled, All, Flagged"),
         ("g u  g c  g A", "Urgent, Completed, Assigned to Me"), ("g l", "go to a list"),
+        ("⌘J / ⌘K", "next / previous list"),
         ("e", "complete"),
         ("x", "delete (Reminders asks about repeating reminders)"),
         ("b", "Due Date: ⌘1 Today, ⌘2 Tomorrow, ⌘3 This Weekend, ⌘4 Next Week"),

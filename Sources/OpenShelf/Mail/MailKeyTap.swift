@@ -403,11 +403,14 @@ extension MailKeyTap {
 
     /// A sheet on Mail's front window, or a popover anywhere in Mail. Unreadable counts
     /// as yes, so Esc goes to Mail.
-    static func hasSheetOrPopover(_ app: AXUIElement) -> Bool {
-        guard let front = AXMenuNode.element(app, kAXFocusedWindowAttribute) else { return true }
+    static func hasSheetOrPopover(_ app: AXUIElement) -> Bool { sheetOrPopover(app) ?? true }
+
+    /// The same, nil when it can't be read.
+    static func sheetOrPopover(_ app: AXUIElement) -> Bool? {
+        guard let front = AXMenuNode.element(app, kAXFocusedWindowAttribute) else { return nil }
         if AXMenuNode.childElements(front).contains(where: { ["AXSheet", "AXPopover"].contains(AXMenuNode.string($0, kAXRoleAttribute) ?? "") }) { return true }
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success, let windows = value as? [AXUIElement] else { return true }
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success, let windows = value as? [AXUIElement] else { return nil }
         return windows.contains { window in
             AXMenuNode.string(window, kAXRoleAttribute) == "AXPopover"
                 || AXMenuNode.childElements(window).contains { AXMenuNode.string($0, kAXRoleAttribute) == "AXPopover" }

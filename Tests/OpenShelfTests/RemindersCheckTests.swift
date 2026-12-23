@@ -17,6 +17,16 @@ struct RemindersCheckTests {
         #expect(RemindersCheckText.safeName("   ") == "‹0 characters›")
     }
 
+    /// A sidebar tile is named from the start of its label; a pinned list's name is a length.
+    @Test func tilesAreNamedOnlyWhenTheyAreRemindersOwn() {
+        #expect(RemindersCheckText.tileName("Today, 5 reminders") == "Today")
+        #expect(RemindersCheckText.tileName("Completed") == "Completed")
+        #expect(RemindersCheckText.tileName("Assigned to Me, 0") == "Assigned")
+        #expect(RemindersCheckText.tileName("Allowance, 3") == "‹12 characters›")
+        #expect(RemindersCheckText.tileName("Groceries") == "‹9 characters›")
+        #expect(RemindersCheckText.tileName(nil) == "no label")
+    }
+
     @Test func textIsALengthUnlessItIsAStaticOwnName() {
         #expect(RemindersCheckText.text(nil, role: "AXTextField") == "no text value")
         #expect(RemindersCheckText.text("", role: "AXTextField") == "empty")

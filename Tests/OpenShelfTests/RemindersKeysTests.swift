@@ -214,7 +214,7 @@ struct RemindersKeysTests {
             #expect(RemindersKeys.needsSelection(action))
         }
         for action: RemindersKeys.Action in [.next, .previous, .firstReminder, .lastReminder, .newReminder, .undo, .showKeys, .search,
-                                             .goTo("Today"), .goToList, .selectAll, .selectNone] {
+                                             .goTo("Today"), .goToList, .nextList, .previousList, .selectAll, .selectNone] {
             #expect(!RemindersKeys.needsSelection(action))
         }
     }
@@ -968,7 +968,7 @@ struct RemindersKeysTests {
     /// Only keys that change something end a typed date's undo window (David's pick,
     /// 2026-12-08); moving and looking keep it.
     @Test func onlyKeysThatChangeSomethingEndTheUndoWindow() {
-        let keeps: [RemindersKeys.Action] = [.next, .previous, .firstReminder, .lastReminder, .goTo("Urgent"), .goToList,
+        let keeps: [RemindersKeys.Action] = [.next, .previous, .firstReminder, .lastReminder, .goTo("Urgent"), .goToList, .nextList, .previousList,
                                              .selectAll, .selectNone, .showKeys, .undo]
         for action in keeps {
             #expect(!RemindersKeys.endsDueDateUndo(action), "\(action)")
@@ -1439,6 +1439,275 @@ struct RemindersKeysTests {
         heldJ.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
         #expect(takes(heldJ, focus: Self.inList, calls: calls))
         #expect(calls.actions == [.delete, .next])
+    }
+
+    // MARK: ⌘J and ⌘K
+
+    static func held(_ text: String, flags: CGEventFlags = []) -> CGEvent {
+        let event = key(text, flags: flags)
+        event.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        return event
+    }
+
+    /// `inList` with another role, and what else `change` sets.
+    static func at(_ role: String?, _ change: (inout RemindersKeys.Focus) -> Void = { _ in }) -> RemindersKeys.Focus {
+        var focus = inList
+        focus.role = role
+        focus.isReminderList = false
+        change(&focus)
+        return focus
+    }
+
+    /// One tap, its focus and landing set by the test.
+    @MainActor final class ListTap {
+        let tap = RemindersKeyTap()
+        let calls = Calls()
+        var focus: RemindersKeys.Focus? = RemindersKeysTests.inList
+        var landing = false, helpOpen = false, ownPanel = false, helpClosed = 0
+        var notes: [String] = []
+        init() { tap.note = { [unowned self] in notes.append($0) } }
+        func takes(_ event: CGEvent) -> Bool {
+            tap.takes(type: .keyDown, event: event, ownPanelHasKeyboard: ownPanel, helpIsOpen: helpOpen, closeHelp: { self.helpClosed += 1 },
+                      focus: { self.focus }, undoWaiting: { false }, landing: { self.landing }, perform: { self.calls.actions.append($0) },
+                      escape: { self.calls.escapes.append($0) }, selectFirst: { self.calls.firstSelected.append($0) }, moveFocus: { $0 })
+        }
+    }
+
+    /// ⌘J and ⌘K, with Caps Lock or fn too; any other modifier leaves the key to Reminders
+    /// (⌥⌘K is its Next Week), and plain j and k are as before.
+    @Test func commandJAndKMoveThroughTheLists() {
+        let tap = ListTap()
+        #expect(tap.takes(Self.key("j", flags: .maskCommand)))
+        #expect(tap.takes(Self.key("k", flags: .maskCommand)))
+        #expect(tap.takes(Self.key("K", flags: [.maskCommand, .maskAlphaShift])))
+        #expect(tap.takes(Self.key("j", flags: [.maskCommand, .maskSecondaryFn])))
+        #expect(tap.calls.actions == [.nextList, .previousList, .previousList, .nextList])
+        for extra: CGEventFlags in [.maskShift, .maskAlternate, .maskControl] {
+            for key in ["j", "k"] { #expect(!tap.takes(Self.key(key, flags: [.maskCommand, extra])), "\(key) \(extra)") }
+        }
+        for key in ["e", "x", "n", "t"] { #expect(!tap.takes(Self.key(key, flags: .maskCommand)), "\(key)") }
+        #expect(tap.calls.actions.count == 4)
+        #expect(tap.takes(Self.key("j")))
+        #expect(tap.takes(Self.key("k")))
+        #expect(Array(tap.calls.actions.suffix(2)) == [.next, .previous])
+        // After g: the list key, not g j, and the g is over.
+        #expect(tap.takes(Self.key("g")))
+        #expect(tap.takes(Self.key("j", flags: .maskCommand)))
+        #expect(tap.takes(Self.key("s")))
+        #expect(Array(tap.calls.actions.suffix(2)) == [.nextList, .flag])
+    }
+
+    /// Reminders' own ⌘K sets the due date to This Weekend, so it is let through only where a
+    /// text field, a sheet or popover, a dialog or another app was seen; unread is never that.
+    @Test func commandKIsLetThroughOnlyWhereItBelongs() {
+        let sidebar = Self.at("AXOutline") { $0.isSidebar = true }
+        let window = Self.at("AXWindow"), selected = Self.at("AXWindow") { $0.windowListSelected = 1 }
+        // The reminder list, an emptied one, the sidebar, the window itself.
+        for focus in [Self.inList, Self.at("AXOutline"), sidebar, window, selected, Self.at("AXWindow") { $0.windowListUnread = true }] {
+            #expect(RemindersKeys.listKeyPlan(focus) == .act, "\(focus)")
+        }
+        // Unread, a reminder that still looks edited with the window focused, or a button or
+        // another part of the window.
+        #expect(RemindersKeys.listKeyPlan(nil) == .drop("focus can't be read"))
+        #expect(RemindersKeys.listKeyPlan(Self.at(nil)) == .drop("focus can't be read"))
+        let editing = Self.at("AXWindow") { $0.windowListSelected = 1; $0.windowListEditing = true }
+        #expect(RemindersKeys.listKeyPlan(editing) == .drop("a reminder is being edited"))
+        for role in ["AXButton", "AXGroup", "AXScrollArea", "AXCell"] {
+            #expect(RemindersKeys.listKeyPlan(Self.at(role)) == .drop("focus is \(role), not a list or the window"))
+        }
+        // Typing: a title, notes, a list's name, the search field.
+        for role in ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"] {
+            #expect(RemindersKeys.listKeyPlan(Self.at(role)) == .pass("focus is a text field"), "\(role)")
+        }
+        #expect(RemindersKeys.listKeyPlan(Self.at("AXOutline") { $0.isEditable = true }) == .pass("focus is a text field"))
+        for role in ["AXPopover", "AXSheet"] { #expect(RemindersKeys.listKeyPlan(Self.at(role)) == .pass("a sheet or popover is up")) }
+
+        // The three reads: each seen lets the key through; each that failed drops it, though
+        // the plain keys pass either way.
+        func reads(_ keyboard: Bool?, _ subrole: String?, _ sheet: Bool?) -> RemindersKeys.Focus {
+            var focus = Self.inList
+            focus.setReads(keyboard: keyboard, windowSubrole: subrole, sheetOrPopover: sheet)
+            return focus
+        }
+        let standard = "AXStandardWindow"
+        #expect(RemindersKeys.listKeyPlan(reads(true, standard, false)) == .act)
+        #expect(RemindersKeys.refusal(reads(true, standard, false), modifiers: []) == nil)
+        #expect(RemindersKeys.listKeyPlan(reads(false, standard, false)) == .pass("Reminders doesn't have the keyboard"))
+        #expect(RemindersKeys.listKeyPlan(reads(true, standard, true)) == .pass("a sheet or popover is up"))
+        #expect(RemindersKeys.listKeyPlan(reads(true, "AXDialog", false)) == .pass("the window isn't a standard window"))
+        for unread in [reads(nil, standard, false), reads(true, nil, false), reads(true, standard, nil), reads(nil, nil, nil)] {
+            #expect(RemindersKeys.listKeyPlan(unread) == .drop("Reminders can't be read"), "\(unread)")
+            #expect(RemindersKeys.refusal(unread, modifiers: []) != nil)
+        }
+
+        // The tap: dropped keys are taken and do nothing.
+        let tap = ListTap()
+        let commandK = Self.key("k", flags: .maskCommand)
+        tap.focus = sidebar
+        #expect(tap.takes(commandK))
+        #expect(tap.calls.actions == [.previousList])
+        tap.focus = nil
+        #expect(tap.takes(commandK))
+        #expect(tap.notes == ["list key taken, nothing done: focus can't be read"])
+        tap.focus = reads(true, standard, nil)
+        #expect(tap.takes(commandK))
+        tap.focus = reads(true, standard, true)
+        #expect(!tap.takes(commandK))
+        tap.focus = Self.at("AXTextField")
+        #expect(!tap.takes(commandK))
+        #expect(tap.calls.actions == [.previousList])
+        // Right after j selected the first reminder, when other keys pass.
+        let fresh = ListTap()
+        fresh.focus = Self.sidebarNothingSelected
+        #expect(fresh.takes(Self.key("j")))
+        #expect(fresh.calls.firstSelected == ["j"])
+        #expect(!fresh.takes(Self.key("e")))
+        #expect(fresh.takes(commandK))
+        #expect(fresh.calls.actions == [.previousList])
+    }
+
+    /// The key list open: ⌘K closes it and does no more. An OpenShelf prompt gets its own keys.
+    @Test func commandKWithAnOpenShelfPanelUp() {
+        let tap = ListTap()
+        tap.helpOpen = true
+        #expect(tap.takes(Self.key("k", flags: .maskCommand)))
+        #expect(tap.helpClosed == 1)
+        tap.focus = Self.at("AXTextField")
+        #expect(!tap.takes(Self.key("k", flags: .maskCommand)))
+        #expect(tap.helpClosed == 2)
+        tap.helpOpen = false
+        tap.ownPanel = true
+        tap.focus = Self.inList
+        #expect(!tap.takes(Self.key("k", flags: .maskCommand)))
+        #expect(tap.calls.actions.isEmpty)
+    }
+
+    /// Held, ⌘J goes on once each list has landed; its repeats never reach Reminders, nor a
+    /// title focused meanwhile, and with ⌘ let go first the j does nothing.
+    @Test func heldCommandJWaitsForEachList() {
+        let tap = ListTap()
+        let repeated = Self.held("j", flags: .maskCommand)
+        #expect(tap.takes(Self.key("j", flags: .maskCommand)))
+        tap.landing = true
+        #expect(tap.takes(repeated))
+        #expect(tap.takes(repeated))
+        #expect(tap.calls.actions == [.nextList])
+        tap.landing = false
+        #expect(tap.takes(repeated))
+        #expect(tap.calls.actions == [.nextList, .nextList])
+        #expect(tap.takes(Self.held("j")))
+        tap.focus = Self.at("AXTextField")
+        #expect(tap.takes(repeated))
+        #expect(tap.takes(Self.held("j")))
+        #expect(tap.calls.actions == [.nextList, .nextList])
+        // A new press is a new key: the title gets it, and its repeats.
+        #expect(!tap.takes(Self.key("j", flags: .maskCommand)))
+        #expect(!tap.takes(repeated))
+        // A fast second press, not a repeat, acts while the first list lands.
+        tap.focus = Self.inList
+        tap.landing = true
+        #expect(tap.takes(Self.key("j", flags: .maskCommand)))
+        #expect(tap.calls.actions == [.nextList, .nextList, .nextList])
+    }
+
+    /// The sidebar of Check Reminders look 1: tiles, a heading, eight lists, Recently
+    /// Deleted, Tags, the buttons; and a group between two lists.
+    @Test func listsAreSteppedThroughAndWrap() {
+        func row(_ current: Int?, _ step: Int, lists: Set<Int> = Set(2...9), count: Int = 13) -> Int? {
+            RemindersKeys.listRow(current: current, step: step, count: count, isList: lists.contains)
+        }
+        #expect(row(2, 1) == 3)
+        #expect(row(3, -1) == 2)
+        #expect(row(9, 1) == 2)
+        #expect(row(2, -1) == 9)
+        // A tile is shown, so no row is selected.
+        #expect(row(nil, 1) == 2)
+        #expect(row(nil, -1) == 9)
+        // From Recently Deleted or a heading.
+        #expect(row(10, 1) == 2)
+        #expect(row(10, -1) == 9)
+        #expect(row(1, 1) == 2)
+        #expect(row(1, -1) == 9)
+        // Over a group's heading; every list once, then round.
+        let grouped: Set<Int> = [2, 4, 5]
+        #expect(row(2, 1, lists: grouped) == 4)
+        #expect(row(4, -1, lists: grouped) == 2)
+        var seen: [Int] = [], at: Int?
+        for _ in 0..<4 { at = row(at, 1, lists: grouped); seen.append(at ?? -1) }
+        #expect(seen == [2, 4, 5, 2])
+        // One list, or none.
+        #expect(row(2, 1, lists: [2]) == 2)
+        #expect(row(2, -1, lists: [2]) == 2)
+        #expect(row(nil, 1, lists: [2]) == 2)
+        #expect(row(nil, 1, lists: []) == nil)
+        #expect(row(nil, 1, lists: [], count: 0) == nil)
+        func move(selected: Int?, _ current: Int?, lists: Set<Int> = Set(2...9)) -> RemindersKeys.ListMove {
+            RemindersKeys.listMove(selected: selected, current: current, step: 1, count: 13, isList: lists.contains)
+        }
+        #expect(move(selected: 1, 3) == .go(4))
+        #expect(move(selected: 0, nil) == .go(2))
+        #expect(move(selected: 1, 2, lists: [2]) == .onlyList)
+        // Unread, a selected row that isn't there, or no lists: never a guess.
+        #expect(move(selected: nil, nil) == .refused("the sidebar's selection can't be read", toast: "Reminders' sidebar can't be read"))
+        #expect(move(selected: 1, nil) == .refused("the selected row isn't among the sidebar's rows", toast: "Reminders' sidebar can't be read"))
+        #expect(move(selected: 0, nil, lists: []) == .refused("no row of 13 in the sidebar reads as a list", toast: "The sidebar shows no lists"))
+    }
+
+    /// Pressed again while the list before lands: only the last look counts, since the list
+    /// in between may show up first.
+    @Test func aSecondListKeyLandsOnlyOnTheLastLook() {
+        #expect(RemindersKeys.landingLooks(chained: false) == RemindersKeys.landingChecks)
+        #expect(RemindersKeys.landingLooks(chained: true) == [0.8])
+    }
+
+    /// Right after ⌘J, the reminder still selected is in the list just left: x, e and the other
+    /// keys on the selection do nothing until the next list shows. After Go To they are as before.
+    @Test func keysOnTheSelectionDoNothingUntilTheListShows() {
+        defer {
+            RemindersKeyActions.landingSince = nil
+            RemindersKeyActions.landingByListKey = false
+        }
+        RemindersKeyActions.landingSince = .now
+        RemindersKeyActions.landingByListKey = true
+        for action: RemindersKeys.Action in [.delete, .complete, .dueDate, .clearDueDate, .flag, .priority("High"), .moveToList] {
+            #expect(RemindersKeyActions.isTooSoon(action), "\(action)")
+        }
+        for action: RemindersKeys.Action in [.next, .nextList, .previousList, .goTo("Today"), .undo, .search, .newReminder] {
+            #expect(!RemindersKeyActions.isTooSoon(action), "\(action)")
+        }
+        RemindersKeyActions.landingByListKey = false
+        #expect(!RemindersKeyActions.isTooSoon(.delete))
+        RemindersKeyActions.landingByListKey = true
+        RemindersKeyActions.landingSince = nil
+        #expect(!RemindersKeyActions.isTooSoon(.delete))
+    }
+
+    /// A list key acts at once while a list lands, but never before a key typed earlier; one
+    /// that waited runs from an empty list too, where j is refused, and never in a text field.
+    @Test func listKeysAndWaitingKeysKeepTheirOrder() {
+        defer {
+            RemindersKeyActions.landingSince = nil
+            RemindersKeyActions.keysWhileLanding = []
+        }
+        let since = Date.now
+        RemindersKeyActions.keysWhileLanding = []
+        RemindersKeyActions.landingSince = since
+        #expect(!RemindersKeyActions.waitForLanding(.nextList))
+        #expect(RemindersKeyActions.waitForLanding(.next))
+        #expect(RemindersKeyActions.waitForLanding(.nextList))
+        #expect(RemindersKeyActions.keysWhileLanding == [.next, .nextList])
+        func ran(_ keys: [RemindersKeys.Action], at focus: RemindersKeys.Focus) -> [RemindersKeys.Action] {
+            var ran: [RemindersKeys.Action] = []
+            RemindersKeyActions.landingSince = since
+            RemindersKeyActions.keysWhileLanding = keys
+            RemindersKeyActions.finishLanding(since, focus: { focus }, ownPanelIsUp: { false }, run: { ran.append($0) })
+            return ran
+        }
+        #expect(ran([.next, .nextList], at: Self.inList) == [.next, .nextList])
+        #expect(ran([.nextList, .previousList], at: Self.at("AXWindow")) == [.nextList, .previousList])
+        #expect(ran([.next, .nextList], at: Self.at("AXWindow")).isEmpty)
+        #expect(ran([.previousList], at: Self.at("AXTextField")).isEmpty)
+        #expect(ran([.previousList], at: Self.at("AXOutline") { $0.hasSheetOrPopover = true }).isEmpty)
     }
 
     /// j, k, g g and G that find no row say why in keys.log, with row numbers and no title

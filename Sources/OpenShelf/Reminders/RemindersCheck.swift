@@ -322,9 +322,28 @@ enum RemindersCheck {
         guard depth < 20 else { return }
         for child in AXMenuNode.childElements(element) {
             guard !isOver(lines) else { return }
-            lines.append(String(repeating: "  ", count: depth + 1) + describe(child))
+            let indent = String(repeating: "  ", count: depth + 1)
+            lines.append(indent + describe(child))
+            // The sidebar's Today, Scheduled … tiles: whether one shows that it is selected.
+            if AXMenuNode.string(element, kAXRoleAttribute) == "AXGrid" { lines.append(indent + "  " + tile(child)) }
             insides(child, depth: depth + 1, into: &lines)
         }
+    }
+
+    /// A sidebar tile: which one, everything that could say it is the one shown, and its attributes.
+    private static func tile(_ element: AXUIElement) -> String {
+        let label = AXMenuNode.string(element, kAXTitleAttribute).flatMap { $0.isEmpty ? nil : $0 }
+            ?? AXMenuNode.string(element, kAXDescriptionAttribute)
+        func shown(_ attribute: String) -> String {
+            switch read(element, attribute) {
+            case .value(let found as NSNumber): "\(found)"
+            case .value(let found as String): RemindersCheckText.safeName(found)
+            case .value: "another type"
+            case .absent: "none"
+            case .failed: "?"
+            }
+        }
+        return "tile \(RemindersCheckText.tileName(label)): selected=\(shown(kAXSelectedAttribute)) value=\(shown(kAXValueAttribute)); attributes: \(attributeNames(element))"
     }
 
     /// A menu bar item or item, and its submenu's items, as they are now; never opened.
@@ -447,6 +466,14 @@ enum RemindersCheckText {
         if text.isEmpty { return "empty" }
         if role == "AXStaticText", !safeName(text).hasPrefix("‹") { return "“\(safeName(text))”" }
         return "text \(text.count) characters"
+    }
+
+    /// Which smart list a tile is, from the start of its label ("Today, 5 reminders"); else
+    /// `safeName`.
+    static func tileName(_ label: String?) -> String {
+        guard let label else { return "no label" }
+        let tiles = ["Today", "Scheduled", "All", "Flagged", "Completed", "Assigned", "Urgent"]
+        return tiles.first { label == $0 || label.hasPrefix($0 + ",") || label.hasPrefix($0 + " ") } ?? safeName(label)
     }
 
     /// A menu item's title: the menu bar's own titles as they are; Undo and Redo as
