@@ -4,7 +4,8 @@ import ApplicationServices
 /// A read-only look at Mail, for building the Mail helpers against Mail's real windows
 /// (MAIL-PLAN.md spikes 1 and 2). It writes what it finds to a file and changes nothing:
 /// no press, no key, and no message text. Only roles, identifiers, button and menu
-/// titles, date pickers' dates and whether the menu items are enabled are written.
+/// titles, date pickers' dates and whether the menu items are enabled are written; around
+/// the email shown, a name's length only, unless it is "Unsubscribe" (for ⇧X).
 @MainActor
 enum MailCheck {
     static var fileURL: URL {
@@ -78,6 +79,7 @@ enum MailCheck {
             }
             lines.append("  " + Self.windowSummary(node.element, app: app))
             walk(node.element, depth: 0, into: &lines)
+            if MailKeys.isMainViewer(node) { lines += MailUnsubscribe.checkLines(node) }
         }
         do {
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)

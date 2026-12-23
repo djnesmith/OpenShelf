@@ -26,6 +26,17 @@ enum MailScripts {
     end tell
     """
 
+    /// The selected messages' Message-IDs, each with its sender's address, one per line.
+    static let selectedWithSenders = """
+    tell application id "com.apple.mail"
+        set out to ""
+        repeat with m in (selection as list)
+            set out to out & (message id of m) & tab & (extract address from (sender of m)) & linefeed
+        end repeat
+        return out
+    end tell
+    """
+
     /// The selected messages' ids with their flag and read states.
     static let selectionState = """
     tell application id "com.apple.mail"

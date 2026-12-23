@@ -11,7 +11,11 @@ protocol DialogNode {
     /// The name a control shows: its title, or its description when it has no title
     /// (toolbar segments such as Archive, Delete, Junk).
     var label: String? { get }
+    /// Every name a control has: its title and its description, whichever is there.
+    var names: [String] { get }
     var children: [DialogNode] { get }
+    /// `children`, but nil when they couldn't be read (a slow Mail), where `children` is empty.
+    var readChildren: [DialogNode]? { get }
     /// A static text's words ("To:"); nil for any other role, so no field's contents are read.
     var staticText: String? { get }
     /// A date picker's date; nil for anything else.
@@ -29,6 +33,8 @@ extension DialogNode {
     var identifier: String? { nil }
     var staticText: String? { nil }
     var label: String? { title }
+    var names: [String] { [title, label].compactMap { $0 } }
+    var readChildren: [DialogNode]? { children }
     var valueDescription: String { date.map { "date " + ISO8601DateFormatter().string(from: $0) } ?? "no date" }
     func pressReporting() -> (ok: Bool, detail: String) {
         let ok = press()
@@ -138,7 +144,21 @@ struct AXDialogNode: DialogNode {
     var title: String? { AXMenuNode.string(element, kAXTitleAttribute) }
     var identifier: String? { AXMenuNode.string(element, kAXIdentifierAttribute) }
     var label: String? { AXMenuNode.string(element, kAXTitleAttribute) ?? AXMenuNode.string(element, kAXDescriptionAttribute) }
+    var names: [String] { [kAXTitleAttribute, kAXDescriptionAttribute].compactMap { AXMenuNode.string(element, $0) } }
     var children: [DialogNode] { AXMenuNode.childElements(element).map(AXDialogNode.init) }
+    /// Each child then gets 1 s to answer: without its own limit it has the 0.1 s that
+    /// `MailMenu.hasKeyboardFocus` sets for the whole process.
+    var readChildren: [DialogNode]? {
+        var value: CFTypeRef?
+        switch AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) {
+        case .success:
+            guard let children = value as? [AXUIElement] else { return nil }
+            children.forEach { AXUIElementSetMessagingTimeout($0, 1) }
+            return children.map(AXDialogNode.init)
+        case .noValue, .attributeUnsupported: return []
+        default: return nil
+        }
+    }
     var staticText: String? { role == kAXStaticTextRole ? AXMenuNode.string(element, kAXValueAttribute) : nil }
 
     var date: Date? {

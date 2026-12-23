@@ -12,6 +12,7 @@ struct MailScriptTermTests {
         [("list mailboxes", AppleScriptMailFiling.listingSource),
          ("selected messages", MailScripts.selectedMessages),
          ("selected senders", MailScripts.selectedSenders),
+         ("selected with senders", MailScripts.selectedWithSenders),
          ("selection state", MailScripts.selectionState),
          ("move to a top-level mailbox", MailScripts.moveAndCheck(account: "Work", chain: ["[Info]"])),
          ("move to a nested mailbox", MailScripts.moveAndCheck(account: "Work", chain: ["Clients", "Acme (2026)"])),

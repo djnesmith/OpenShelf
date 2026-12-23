@@ -370,6 +370,47 @@ struct MailKeysTests {
         #expect(press("j", .maskCommand, on: tap).0 == .act(next))
     }
 
+    /// ⇧X unsubscribes from anywhere in the viewer but a text field; x is still Trash.
+    @Test func shiftXUnsubscribes() {
+        #expect(MailKeys.outcome(for: "X", pending: nil) == .act(.unsubscribe))
+        #expect(MailKeys.outcome(for: "x", pending: nil) == .act(.menu("Edit", "Delete")))
+        #expect(MailKeys.outcome(for: "X", pending: "g") == .pass)
+        #expect(MailKeys.help.contains { $0.0 == "⇧X" })
+        func refusal(_ role: String?, editable: Bool = false, send: Bool = false, _ modifiers: MailKeys.Modifiers = .shift, mail: Bool = true, viewer: Bool = true, window: Bool = false) -> String? {
+            MailKeys.refusal(focusedRole: role, isEditable: editable, sendEnabled: send, modifiers: modifiers, mailHasFocus: mail,
+                             inMessageViewer: viewer, inMessageWindow: window, action: .unsubscribe)
+        }
+        for role in ["AXTable", "AXOutline", "AXWebArea", "AXGroup", "AXWindow"] { #expect(refusal(role) == nil, "\(role)") }
+        for role in ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"] { #expect(refusal(role) == "focus is a text field", "\(role)") }
+        #expect(refusal("AXWebArea", editable: true) != nil)
+        #expect(refusal("AXWebArea", send: true) != nil)
+        #expect(refusal("AXWebArea", viewer: false) != nil)
+        #expect(refusal("AXTable", mail: false) != nil)
+        #expect(refusal("AXTable", .other) != nil)
+        // A message in its own window: not yet.
+        #expect(refusal("AXGroup", viewer: false, window: true) != nil)
+
+        // The tap: once however long it is held, and never for Caps Lock's X.
+        func takes(_ flags: CGEventFlags, held: Bool, allowed: Bool = true) -> Bool {
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: 7, keyDown: true)!
+            var x = Array("X".utf16)
+            event.keyboardSetUnicodeString(stringLength: 1, unicodeString: &x)
+            event.flags = flags
+            event.setIntegerValueField(.keyboardEventAutorepeat, value: held ? 1 : 0)
+            let tap = MailKeyTap()
+            tap.note = { _ in }
+            return tap.takes(type: .keyDown, event: event, ownPanelHasKeyboard: false, focusAllows: { _, _ in allowed }, perform: { performed.append($0) })
+        }
+        var performed: [MailKeys.Action] = []
+        #expect(takes(.maskShift, held: false))
+        #expect(performed == [.unsubscribe])
+        #expect(takes(.maskShift, held: true))
+        #expect(!takes(.maskShift, held: true, allowed: false))
+        #expect(!takes(.maskAlphaShift, held: false))
+        #expect(takes([.maskAlphaShift, .maskShift], held: true))
+        #expect(performed == [.unsubscribe])
+    }
+
     /// ⇧J/⇧K and ⌘J/⌘K: taken from the list, the sidebar, the reading pane or the viewer
     /// itself; never while writing, in a field, or in any other window.
     @Test func conversationAndFolderKeysNeverActWhileWriting() {

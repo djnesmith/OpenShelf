@@ -116,13 +116,14 @@ final class MailKeyTap {
     }
 
     /// Whether the tap takes this key from Mail. False (the key goes to Mail) whenever in doubt.
-    /// `ownPanelHasKeyboard`, `focusAllows`, `windowToClose` and `escape` are parameters for
-    /// tests; `escape` runs after the tap returns.
+    /// `ownPanelHasKeyboard`, `focusAllows`, `windowToClose`, `perform` and `escape` are parameters
+    /// for tests; `perform` and `escape` run after the tap returns.
     func takes(type: CGEventType, event: CGEvent, ownPanelHasKeyboard: Bool = NSApp.keyWindow != nil,
                ownPanelName: @MainActor () -> String = MailKeyTap.keyWindowName,
                focusAllows: @MainActor (CGEvent, MailKeys.Outcome) -> Bool = MailKeyTap.focusAllows,
                escapePlanner: @MainActor (CGEvent) -> MailKeys.EscapePlan = MailKeyTap.escapePlan,
                windowToClose: (@MainActor (CGEvent) -> AXUIElement?)? = nil,
+               perform: @escaping @MainActor (MailKeys.Action) -> Void = { action in DispatchQueue.main.async { MainActor.assumeIsolated { MailKeyActions.perform(action) } } },
                escape: @escaping @MainActor (MailKeys.EscapePlan) -> Void = { plan in DispatchQueue.main.async { MainActor.assumeIsolated { MailKeyActions.escape(plan) } } }) -> Bool {
         // macOS turns a slow tap off; it is turned back on, and the key passes.
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
@@ -183,6 +184,8 @@ final class MailKeyTap {
         }
         let outcome = commandAction.map(MailKeys.Outcome.act) ?? MailKeys.outcome(for: key, pending: pending)
         pending = nil
+        // Caps Lock alone makes x an X too: only a real ⇧ unsubscribes.
+        if outcome == .act(.unsubscribe), !held.contains(.maskShift) { return false }
         guard outcome != .pass, focusAllows(checked, outcome) else { return false }
         switch outcome {
         case .pass:
@@ -191,9 +194,12 @@ final class MailKeyTap {
             pending = prefix
             pendingSince = Date()
             return true
+        // Held, ⇧X acts once.
+        case .act(.unsubscribe) where event.getIntegerValueField(.keyboardEventAutorepeat) != 0:
+            return true
         case .act(let action):
             // After the tap returns, so the key is gone before Mail's menu is used.
-            DispatchQueue.main.async { MainActor.assumeIsolated { MailKeyActions.perform(action) } }
+            perform(action)
             return true
         }
     }
@@ -602,6 +608,8 @@ enum MailKeyActions {
             performVerified("Archive", under: "Message") { moveSelection(by: -1) }
         case .clearReminder:
             clearReminderOnly()
+        case .unsubscribe:
+            MailUnsubscribe.runBanner()
         case .snooze:
             MailHelpers.shared.showPrompt()
         case .file:

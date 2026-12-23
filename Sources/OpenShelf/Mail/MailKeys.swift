@@ -24,6 +24,9 @@ enum MailKeys {
         case clearReminder
         /// ⇧J and ⇧K: the next or previous email of the conversation in the reading pane.
         case nextInConversation, previousInConversation
+        /// ⇧X: Mail's own Unsubscribe button above the message (David, 2026-12-23: "this is
+        /// unsubscribe i was talking about"; "shift x sounds good").
+        case unsubscribe
     }
 
     /// The clear-reminder key, in one place so it is cheap to change.
@@ -62,6 +65,7 @@ enum MailKeys {
         "u": .menu("Edit", "Undo"),
         "G": .lastMessage,
         clearReminderKey: .clearReminder,
+        "X": .unsubscribe,
     ]
 
     static let escape: Character = "\u{1b}"
@@ -205,7 +209,7 @@ enum MailKeys {
         guard let action else { return "a prefix outside the list" }
         switch action {
         // The Mailbox menu (⇧N, ⌘J, ⌘K) needs no message: anywhere in the viewer.
-        case .favorite, .firstMessage, .lastMessage, .menu("Mailbox", _), .nextInConversation, .previousInConversation: return nil
+        case .favorite, .firstMessage, .lastMessage, .menu("Mailbox", _), .nextInConversation, .previousInConversation, .unsubscribe: return nil
         default: break
         }
         // j/k from a message of a conversation in the reading pane move the viewer's list
@@ -231,7 +235,7 @@ enum MailKeys {
         case .menu(let top, let title): top == "Message" && title != "Open Message" || (top == "Edit" && title == "Delete")
         case .snooze, .file, .archiveThenPrevious, .showKeys, .toggleRead, .clearReminder: true
         case .favorite, .nextMessage, .previousMessage, .clearSelection, .firstMessage, .lastMessage,
-             .nextInConversation, .previousInConversation: false
+             .nextInConversation, .previousInConversation, .unsubscribe: false
         }
     }
 
@@ -892,7 +896,7 @@ enum MailKeys {
         ("e  or  ]", "archive (in an inbox, clears a fired reminder)"), ("[", "archive, then the message above"), ("x", "move to Trash (in an inbox, clears a fired reminder)"),
         ("r / a / f", "reply / reply all / forward"), ("s", "flag"), ("b", "snooze"),
         ("v  or  l", "move to a mailbox"), ("m", "mute"), ("!", "junk"),
-("⇧U", "mark read / unread (toggles)"), ("⇧B", "clear the reminder"), ("u  or  z", "undo"), ("c", "new message"), ("⇧N", "get new mail in all accounts"),
+("⇧U", "mark read / unread (toggles)"), ("⇧B", "clear the reminder"), ("⇧X", MailUnsubscribe.bannerHelp), ("u  or  z", "undo"), ("c", "new message"), ("⇧N", "get new mail in all accounts"),
         ("* a", "select all"), ("* n", "select none"),
         ("Esc", "close a message window; else back to the list (from search too); in the list, select none (several selected)"), ("g g  /  G", "first / last message"), ("?", "this list"),
     ]
