@@ -328,6 +328,7 @@ enum MediaTools {
         fileType: AVFileType,
         progress: @escaping @Sendable (Double) -> Void
     ) async throws {
+        try SaveError.checkWritable(destination)
         // Write to a hidden file first and move it into place only when it's
         // complete, so a cancelled or failed export never leaves a partial file
         // where the user can see it (sessions can finish writing after a cancel).
@@ -358,10 +359,24 @@ enum MediaTools {
         progress(1)
     }
 
-    /// A hidden file beside `destination` to write into before it's complete.
+    /// A hidden file to write into before `destination` is complete.
     static func partialURL(for destination: URL) -> URL {
-        destination.deletingLastPathComponent()
+        partialFolder(for: destination.deletingLastPathComponent())
             .appendingPathComponent(".openshelf-\(UUID().uuidString.prefix(8))-\(destination.lastPathComponent)")
+    }
+
+    /// Where partial files for `folder` go: the temporary folder, or `folder`
+    /// itself on another disk, so moving into place is always a rename.
+    /// Not beside the result, because iCloud Drive marks a dot-named file
+    /// hidden and the mark outlives the rename; clearing it isn't enough, as
+    /// iCloud can set it after the move.
+    static func partialFolder(for folder: URL) -> URL {
+        let temporary = FileManager.default.temporaryDirectory
+        func volume(_ url: URL) -> NSObjectProtocol? {
+            (try? url.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier
+        }
+        guard let disk = volume(folder.resolvingSymlinksInPath()), disk.isEqual(volume(temporary)) else { return folder }
+        return temporary
     }
 
     /// Moves a finished partial file to where the user will see it.

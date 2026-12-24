@@ -149,7 +149,7 @@ enum OCR {
         case .searchablePDF:
             let destination = OutputNaming.destination(for: url, suffix: "OCR", pathExtension: "pdf")
             try SaveError.checkWritable(destination)
-            let partial = destination.deletingLastPathComponent().appendingPathComponent(".openshelf-ocr-\(UUID().uuidString).pdf")
+            let partial = MediaTools.partialURL(for: destination)
             defer { try? FileManager.default.removeItem(at: partial) }
             try writePDF(recognised, to: partial, checkCancellation: job.checkCancellation)
             try job.checkCancellation()

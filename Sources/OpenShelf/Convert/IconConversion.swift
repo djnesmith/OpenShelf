@@ -25,7 +25,7 @@ enum IconConversion {
 
     /// ImageIO's ICNS writer drops some sizes, so this goes the way Xcode's
     /// icons do: an .iconset folder through macOS's iconutil. iconutil
-    /// writes a hidden file beside `url`, moved into place once it's done.
+    /// writes a hidden partial file, moved into place once it's done.
     static func writeICNS(_ image: CGImage, to url: URL) async throws {
         try SaveError.checkWritable(url)
         let iconset = FileManager.default.temporaryDirectory.appendingPathComponent("openshelf-\(UUID().uuidString).iconset", isDirectory: true)

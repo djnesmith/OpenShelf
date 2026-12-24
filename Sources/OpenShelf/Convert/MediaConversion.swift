@@ -21,6 +21,7 @@ enum MediaConversion {
             throw ConversionError.failed(crfNeedsFFmpeg)
         }
         let destination = OutputNaming.destination(for: source, pathExtension: pathExtension)
+        try SaveError.checkWritable(destination)
         let isNative = MediaFormats.isAVFoundationReadable(source)
 
         if format.isAudioOnly {

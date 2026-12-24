@@ -27,7 +27,7 @@ enum FFmpegJob {
         }
     }
 
-    /// Like `run`, but writes a hidden file beside `destination` and moves it
+    /// Like `run`, but writes a hidden partial file and moves it
     /// into place only once ffmpeg has finished, as AVFoundation exports do
     /// (see `MediaTools.export`): a cancel or failure leaves nothing behind.
     static func export(

@@ -160,9 +160,10 @@ enum ArchiveConversion {
             return destination
         }
 
-        // Unpack into a hidden folder beside the archive (same volume, so the
-        // result moves into place instantly), then decide what to keep it as.
-        let staging = directory.appendingPathComponent(".OpenShelf-\(UUID().uuidString)")
+        try SaveError.checkWritable(OutputNaming.uniqueURL(in: directory, baseName: baseName, pathExtension: nil))
+        // Unpack into a hidden folder on the same volume (so the result moves
+        // into place instantly), then decide what to keep it as.
+        let staging = MediaTools.partialFolder(for: directory).appendingPathComponent(".OpenShelf-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
         do {
             if name.hasSuffix(".zip") {

@@ -120,7 +120,7 @@ enum EbookConversion {
     }
 }
 
-/// Writes a file through a hidden partial file beside it, moved into place
+/// Writes a file through a hidden partial file, moved into place
 /// only once it's complete, as the media tools do: a failure leaves nothing.
 enum PartialFile {
     static func write(_ destination: URL, _ body: (URL) async throws -> Void) async throws {
